@@ -23,6 +23,7 @@ hex = { workspace = true }
 # RPC
 pallet-acurast = { workspace = true, features = ["std"] }
 pallet-acurast-marketplace = { workspace = true, features = ["std"] }
+pallet-acurast-p2p = { workspace = true, features = ["std"] }
 
 # Local
 acurast-runtime-common = { workspace = true, features = ["std"] }
@@ -101,12 +102,21 @@ acurast-p256-crypto = { workspace = true, features = ["std"] }
 subxt = { version = "0.44", default-features = false, features = ["native"] }
 
 # Tunnel server
-tunnel-server = { version = "0.1.9", git = "https://github.com/Acurast/quic-tunnel", tag = "0.1.9" }
+tunnel-server = { workspace = true }
 anyhow = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
+# P2P relay node
+acurast-p2p-relay = { workspace = true }
+
 [dev-dependencies]
 bigdecimal = "0.4"
+# The relay check example.
+iroh-base = "1"
+iroh-dns = "1"
+iroh-relay = "~1.2"
+noq = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [build-dependencies]
 substrate-build-script-utils = { git = "https://github.com/paritytech/polkadot-sdk", tag = "polkadot-stable2606-5" }

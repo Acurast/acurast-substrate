@@ -23,6 +23,7 @@ zombienet/bin
 # Locally built/downloaded zombienet artifacts (relay binaries, generated run configs)
 zombienet/relay/
 zombienet/config.local.toml
+zombienet/canary-local-raw.json
 # Zombienet run data (the `-d` spawn directory) and example script deps
 zombienet-run/
 zombienet/examples/node_modules/

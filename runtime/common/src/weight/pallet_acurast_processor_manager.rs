@@ -56,6 +56,10 @@ impl<T: frame_system::Config> pallet_acurast_processor_manager::WeightInfo for W
 	/// Proof: `AcurastMarketplace::StoredReputation` (`max_values`: None, `max_size`: Some(80), added: 2555, mode: `MaxEncodedLen`)
 	/// Storage: `AcurastMarketplace::StoredMatches` (r:120 w:100)
 	/// Proof: `AcurastMarketplace::StoredMatches` (`max_values`: None, `max_size`: Some(345), added: 2820, mode: `MaxEncodedLen`)
+	/// Storage: `AcurastP2p::Endpoints` (r:20 w:20)
+	/// Proof: `AcurastP2p::Endpoints` (`max_values`: None, `max_size`: Some(305), added: 2780, mode: `MaxEncodedLen`)
+	/// Storage: `AcurastP2p::EndpointReserve` (r:160 w:0)
+	/// Proof: `AcurastP2p::EndpointReserve` (`max_values`: None, `max_size`: Some(64), added: 2539, mode: `MaxEncodedLen`)
 	/// Storage: `AcurastMarketplace::AssignedProcessors` (r:0 w:100)
 	/// Proof: `AcurastMarketplace::AssignedProcessors` (`max_values`: None, `max_size`: Some(118), added: 2593, mode: `MaxEncodedLen`)
 	/// Storage: `AcurastMarketplace::NextReportIndex` (r:0 w:100)
@@ -68,20 +72,22 @@ impl<T: frame_system::Config> pallet_acurast_processor_manager::WeightInfo for W
 	/// Proof: `AcurastProcessorManager::ProcessorUpdateInfo` (`max_values`: None, `max_size`: Some(258), added: 2733, mode: `MaxEncodedLen`)
 	/// Storage: `AcurastProcessorManager::ProcessorHeartbeat` (r:0 w:20)
 	/// Proof: `AcurastProcessorManager::ProcessorHeartbeat` (`max_values`: None, `max_size`: Some(32), added: 2507, mode: `MaxEncodedLen`)
+	/// Storage: `AcurastP2p::EndpointOwner` (r:0 w:160)
+	/// Proof: `AcurastP2p::EndpointOwner` (`max_values`: None, `max_size`: Some(80), added: 2555, mode: `MaxEncodedLen`)
 	/// The range of component `x` is `[1, 20]`.
 	fn update_processor_pairings(x: u32, ) -> Weight {
 		// Proof Size summary in bytes:
-		//  Measured:  `1203 + x * (1407 ±0)`
-		//  Estimated: `3611 + x * (16920 ±0)`
-		// Minimum execution time: 102_933_000 picoseconds.
-		Weight::from_parts(11_606_813, 0)
+		//  Measured:  `1056 + x * (1650 ±0)`
+		//  Estimated: `3611 + x * (20312 ±0)`
+		// Minimum execution time: 142_287_000 picoseconds.
+		Weight::from_parts(47_356_016, 0)
 			.saturating_add(Weight::from_parts(0, 3611))
-			// Standard Error: 115_870
-			.saturating_add(Weight::from_parts(140_042_757, 0).saturating_mul(x.into()))
+			// Standard Error: 117_834
+			.saturating_add(Weight::from_parts(196_208_255, 0).saturating_mul(x.into()))
 			.saturating_add(T::DbWeight::get().reads(1))
-			.saturating_add(T::DbWeight::get().reads((18_u64).saturating_mul(x.into())))
-			.saturating_add(T::DbWeight::get().writes((31_u64).saturating_mul(x.into())))
-			.saturating_add(Weight::from_parts(0, 16920).saturating_mul(x.into()))
+			.saturating_add(T::DbWeight::get().reads((27_u64).saturating_mul(x.into())))
+			.saturating_add(T::DbWeight::get().writes((40_u64).saturating_mul(x.into())))
+			.saturating_add(Weight::from_parts(0, 20312).saturating_mul(x.into()))
 	}
 	/// Storage: `AcurastProcessorManager::ProcessorToManagerIdIndex` (r:1 w:0)
 	/// Proof: `AcurastProcessorManager::ProcessorToManagerIdIndex` (`max_values`: None, `max_size`: Some(32), added: 2507, mode: `MaxEncodedLen`)

@@ -23,8 +23,8 @@ use pallet_acurast_marketplace::{
 };
 
 use crate::{
-	AcurastCompute, AcurastMarketplace, AcurastProcessorManager, Balance, Balances, BundleId,
-	Runtime, RuntimeOrigin,
+	AcurastCompute, AcurastMarketplace, AcurastP2p, AcurastProcessorManager, Balance, Balances,
+	BundleId, Runtime, RuntimeOrigin,
 };
 
 define_benchmarks!(
@@ -66,6 +66,7 @@ define_benchmarks!(
 	[pallet_acurast_domains, AcurastDomains]
 	[pallet_acurast_token_conversion, AcurastTokenConversion]
 	[pallet_acurast_token_claim, AcurastTokenClaim]
+	[pallet_acurast_p2p, AcurastP2p]
 );
 
 // The benchmark endows its own caller and the default `setup_benchmark_environment` is a
@@ -348,10 +349,12 @@ impl pallet_acurast_processor_manager::BenchmarkHelper<Runtime> for AcurastBench
 	}
 
 	fn setup_unpaired_cleanup(processor: &<Runtime as frame_system::Config>::AccountId) {
-		// `Config::OnProcessorUnpaired` is `(Acurast, AcurastCompute, AcurastMarketplace)`: fill
-		// everything the three hooks remove, so unpairing measures their worst case.
+		// `Config::OnProcessorUnpaired` is `(Acurast, AcurastCompute, AcurastMarketplace,
+		// AcurastP2p)`: fill everything the four hooks remove, so unpairing measures their worst
+		// case.
 		Self::attest_account(processor);
 		AcurastProcessorManager::benchmark_fill_processor_data(processor, Self::dummy_proof());
+		AcurastP2p::benchmark_fill_endpoints(processor);
 
 		pallet_acurast_compute::Processors::<Runtime>::insert(
 			processor,
@@ -401,5 +404,15 @@ impl pallet_acurast_token_claim::BenchmarkHelper<Runtime> for AcurastBenchmarkHe
 		let mut sig = [0u8; 64];
 		sig[63] = 0x80;
 		Signature::Sr25519(sp_core::sr25519::Signature::unchecked_from(sig))
+	}
+}
+
+impl pallet_acurast_p2p::BenchmarkHelper<Runtime> for AcurastBenchmarkHelper {
+	fn funded_account(index: u32) -> <Runtime as frame_system::Config>::AccountId {
+		create_funded_user("pallet_acurast_p2p", index, 1 << 60)
+	}
+
+	fn setup_processor(who: &<Runtime as frame_system::Config>::AccountId) {
+		<Self as pallet_acurast_processor_manager::BenchmarkHelper<Runtime>>::attest_account(who);
 	}
 }

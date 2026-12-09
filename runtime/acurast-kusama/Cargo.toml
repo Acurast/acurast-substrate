@@ -38,6 +38,7 @@ pallet-acurast-candidate-preselection = { workspace = true }
 pallet-acurast-token-conversion = { workspace = true }
 pallet-acurast-domains = { workspace = true }
 pallet-acurast-token-claim = { workspace = true }
+pallet-acurast-p2p = { workspace = true }
 
 acurast-runtime-common = { workspace = true }
 
@@ -161,6 +162,7 @@ std = [
 	"pallet-acurast-token-conversion/std",
 	"pallet-acurast-domains/std",
 	"pallet-acurast-token-claim/std",
+	"pallet-acurast-p2p/std",
 	"pallet-vesting/std",
 	"pallet-treasury/std",
 	"pallet-collective/std",
@@ -209,6 +211,7 @@ runtime-benchmarks = [
 	"pallet-acurast-token-conversion/runtime-benchmarks",
 	"pallet-acurast-domains/runtime-benchmarks",
 	"pallet-acurast-token-claim/runtime-benchmarks",
+	"pallet-acurast-p2p/runtime-benchmarks",
 	"pallet-vesting/runtime-benchmarks",
 	"pallet-treasury/runtime-benchmarks",
 	"pallet-collective/runtime-benchmarks",

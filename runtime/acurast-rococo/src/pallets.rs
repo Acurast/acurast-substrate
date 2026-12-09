@@ -6,6 +6,7 @@ mod pallet_acurast_config;
 mod pallet_acurast_domains_config;
 mod pallet_acurast_hyperdrive_config;
 mod pallet_acurast_marketplace_config;
+mod pallet_acurast_p2p_config;
 mod pallet_acurast_processor_manager_config;
 mod pallet_acurast_rewards_treasury_config;
 mod pallet_acurast_token_claim_config;

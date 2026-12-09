@@ -16,8 +16,9 @@ use sp_version::RuntimeVersion;
 use acurast_runtime_common::constants::SLOT_DURATION;
 
 use super::{
-	AccountId, Balance, Block, ConsensusHook, Executive, InherentDataExt, Nonce, ParachainSystem,
-	Runtime, RuntimeCall, RuntimeGenesisConfig, SessionKeys, System, TransactionPayment, VERSION,
+	AccountId, AcurastP2p, Balance, Block, ConsensusHook, Executive, InherentDataExt, Nonce,
+	ParachainSystem, Runtime, RuntimeCall, RuntimeGenesisConfig, SessionKeys, System,
+	TransactionPayment, VERSION,
 };
 
 impl_runtime_apis! {
@@ -186,6 +187,28 @@ impl_runtime_apis! {
 		}
 		fn query_length_to_fee(length: u32) -> Balance {
 			TransactionPayment::length_to_fee(length)
+		}
+	}
+
+	impl pallet_acurast_p2p::runtime_api::P2pApi<Block, AccountId> for Runtime {
+		fn roles(id: pallet_acurast_p2p::EndpointId) -> pallet_acurast_p2p::Roles {
+			AcurastP2p::roles(&id)
+		}
+
+		fn endpoint_owner(id: pallet_acurast_p2p::EndpointId) -> Option<AccountId> {
+			pallet_acurast_p2p::EndpointOwner::<Runtime>::get(id)
+		}
+
+		fn endpoints(account: AccountId) -> Vec<pallet_acurast_p2p::EndpointId> {
+			pallet_acurast_p2p::Endpoints::<Runtime>::get(account).into_inner()
+		}
+
+		fn relay_nodes() -> Vec<(pallet_acurast_p2p::EndpointId, pallet_acurast_p2p::RelayNode<AccountId>)> {
+			AcurastP2p::relay_nodes()
+		}
+
+		fn assignment_notices() -> Vec<(pallet_acurast_p2p::EndpointId, Vec<Vec<u8>>)> {
+			acurast_runtime_common::p2p::assignment_notices::<Runtime>()
 		}
 	}
 

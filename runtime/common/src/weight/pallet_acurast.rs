@@ -262,18 +262,24 @@ impl<T: frame_system::Config> pallet_acurast::WeightInfo for WeightInfo<T> {
 	/// Proof: `AcurastMarketplace::StoredReputation` (`max_values`: None, `max_size`: Some(80), added: 2555, mode: `MaxEncodedLen`)
 	/// Storage: `AcurastMarketplace::StoredMatches` (r:6 w:5)
 	/// Proof: `AcurastMarketplace::StoredMatches` (`max_values`: None, `max_size`: Some(345), added: 2820, mode: `MaxEncodedLen`)
+	/// Storage: `AcurastP2p::Endpoints` (r:1 w:1)
+	/// Proof: `AcurastP2p::Endpoints` (`max_values`: None, `max_size`: Some(305), added: 2780, mode: `MaxEncodedLen`)
+	/// Storage: `AcurastP2p::EndpointReserve` (r:8 w:0)
+	/// Proof: `AcurastP2p::EndpointReserve` (`max_values`: None, `max_size`: Some(64), added: 2539, mode: `MaxEncodedLen`)
 	/// Storage: `AcurastMarketplace::AssignedProcessors` (r:0 w:5)
 	/// Proof: `AcurastMarketplace::AssignedProcessors` (`max_values`: None, `max_size`: Some(118), added: 2593, mode: `MaxEncodedLen`)
 	/// Storage: `AcurastMarketplace::NextReportIndex` (r:0 w:5)
 	/// Proof: `AcurastMarketplace::NextReportIndex` (`max_values`: None, `max_size`: Some(126), added: 2601, mode: `MaxEncodedLen`)
+	/// Storage: `AcurastP2p::EndpointOwner` (r:0 w:8)
+	/// Proof: `AcurastP2p::EndpointOwner` (`max_values`: None, `max_size`: Some(80), added: 2555, mode: `MaxEncodedLen`)
 	fn validate_processor() -> Weight {
 		// Proof Size summary in bytes:
-		//  Measured:  `2756`
-		//  Estimated: `17910`
-		// Minimum execution time: 113_794_000 picoseconds.
-		Weight::from_parts(181_345_500, 0)
-			.saturating_add(Weight::from_parts(0, 17910))
-			.saturating_add(T::DbWeight::get().reads(23))
-			.saturating_add(T::DbWeight::get().writes(30))
+		//  Measured:  `3128`
+		//  Estimated: `21302`
+		// Minimum execution time: 154_710_000 picoseconds.
+		Weight::from_parts(244_359_000, 0)
+			.saturating_add(Weight::from_parts(0, 21302))
+			.saturating_add(T::DbWeight::get().reads(32))
+			.saturating_add(T::DbWeight::get().writes(39))
 	}
 }

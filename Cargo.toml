@@ -66,6 +66,15 @@ acurast-reputation = { path = "./pallets/marketplace/reputation", default-featur
 pallet-acurast-rewards-treasury = { path = "./pallets/rewards-treasury", default-features = false }
 # The Collator Selection pallet is used to select collators for the parachain. (PoA)
 pallet-acurast-candidate-preselection = { path = "./pallets/candidate-preselection", default-features = false }
+# The P2P pallet holds the on-chain registry of the P2P layer (endpoint keys, relay nodes).
+pallet-acurast-p2p = { path = "./pallets/p2p", default-features = false }
+# From acurast-tools: protocol definitions shared by the P2P pallet, processors and relays, the
+# relays' endpoint registry, the relay node run by the node with `--p2p-relay`, and the tunnel
+# server run with `--tunnel`.
+acurast-p2p-proto = { git = "https://github.com/Acurast/acurast-tools", tag = "0.1.8", default-features = false }
+acurast-p2p-registry = { git = "https://github.com/Acurast/acurast-tools", tag = "0.1.8" }
+acurast-p2p-relay = { git = "https://github.com/Acurast/acurast-tools", tag = "0.1.8" }
+tunnel-server = { git = "https://github.com/Acurast/acurast-tools", tag = "0.1.8" }
 pallet-acurast-token-conversion = { path = "./pallets/token-conversion", default-features = false }
 pallet-acurast-domains = { path = "./pallets/domains", default-features = false }
 pallet-acurast-token-claim = { path = "./pallets/token-claim", default-features = false }

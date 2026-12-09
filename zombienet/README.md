@@ -47,9 +47,13 @@ their own** per the setup below.
   curl -L -o zombienet/bin/zombienet <release-asset-url>
   chmod +x zombienet/bin/zombienet
   ```
-- **A `polkadot` relay binary** — see the next section. On **macOS/Apple Silicon there is
-  no prebuilt** `polkadot`, so it must be built from source (below). On Linux x86_64 you
-  may instead use `zombienet setup polkadot polkadot-parachain` or a Parity release.
+- **A `polkadot` relay binary** — see the next section, or use a Parity release instead of
+  building from source: the
+  [`polkadot-stable2606` release](https://github.com/paritytech/polkadot-sdk/releases/tag/polkadot-stable2606)
+  has `polkadot`, `polkadot-prepare-worker` and `polkadot-execute-worker` for Linux x86_64 and
+  for macOS/Apple Silicon (`-aarch64-apple-darwin`). Save them without the suffix in
+  `zombienet/relay/bin/` and `chmod +x` them. On Linux x86_64 you may also use
+  `zombienet setup polkadot polkadot-parachain`.
 
 ---
 
@@ -152,6 +156,47 @@ node deploy-job.mjs
 
 (The deployed job stays `Open` — matching to a processor requires a registered + attested
 processor advertising capacity, which this minimal network does not include.)
+
+---
+
+## P2P relay demo (Canary runtime)
+
+[`p2p-relay.toml`](./p2p-relay.toml) starts the same network with the **Canary runtime**
+(`acurast-kusama`, which includes the P2P pallet) and a third parachain node, `relay`. That node
+is a full node, not a collator, and it serves the P2P relay over plain HTTP on port `3340`
+(RPC/WS on `8084`).
+
+```sh
+# Run from the repo root, after `cargo build --release`.
+cargo build --release -p acurast-node --example p2p-relay-check
+zombienet/canary-local-spec.sh            # writes zombienet/canary-local-raw.json (gitignored)
+
+export PATH="$(pwd)/zombienet/relay/bin:$(pwd)/zombienet/bin:$PATH"
+zombienet -p native -d ./zombienet-run spawn zombienet/p2p-relay.toml
+```
+
+The chain spec keeps the genesis of `acurast-local` (dev accounts, `//Alice` as sudo) and replaces
+the runtime code with the Canary one. Regenerate it after every runtime change.
+
+Once the parachain produces blocks, run the demo:
+
+```sh
+cd zombienet/examples
+npm init -y >/dev/null && npm install @polkadot/api
+node p2p-relay-demo.mjs
+```
+
+[`examples/p2p-relay-demo.mjs`](./examples/p2p-relay-demo.mjs) creates a new endpoint key and
+connects to the relay with `p2p-relay-check` at each step:
+
+1. The unknown endpoint is refused.
+2. `//Alice` registers it with `acurastP2p.registerEndpoint`, and it is admitted.
+3. `//Alice` removes it, and it is refused again.
+4. Root lists it as a relay node, and it is admitted.
+5. Root removes it from the relay nodes, and it is refused again.
+
+Every change takes effect from the relay node's next best block. The relay logs refusals in
+`./zombienet-run/relay.log` (target `p2p-relay`).
 
 ---
 

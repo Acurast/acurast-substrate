@@ -506,6 +506,15 @@ pub fn run() -> Result<()> {
 				info!("Parachain Account: {}", parachain_account);
 				info!("Is collating: {}", if config.role.is_authority() { "yes" } else { "no" });
 
+				cli.run.p2p_relay.validate(config.role.is_authority(), &cli.run.tunnel)?;
+				let p2p_relay_setup = if cli.run.p2p_relay.p2p_relay {
+					Some(acurast_p2p_relay::build_config(
+						cli.run.p2p_relay.relay_options(&cli.run.tunnel, config.base_path.path()),
+					)?)
+				} else {
+					None
+				};
+
 				let tunnel_config = if cli.run.tunnel.tunnel {
 					let pub_port = cli
 						.run
@@ -529,6 +538,15 @@ pub fn run() -> Result<()> {
 						acme_directory_url: None,
 						acme_root_ca_path: None,
 						h2_keepalive: Default::default(),
+						sni_passthrough: p2p_relay_setup
+							.as_ref()
+							.and_then(|setup| setup.behind_tunnel())
+							.map(|behind| tunnel_server::SniPassthrough {
+								hostname: behind.hostname.clone(),
+								target: behind.target,
+							})
+							.into_iter()
+							.collect(),
 					})
 				} else {
 					None
@@ -549,6 +567,7 @@ pub fn run() -> Result<()> {
 							cli.run.block_authoring_duration,
 							hwbench,
 							tunnel_config,
+							p2p_relay_setup,
 						)
 						.await
 						.map(|r| r.0)
@@ -564,6 +583,7 @@ pub fn run() -> Result<()> {
 							cli.run.block_authoring_duration,
 							hwbench,
 							tunnel_config,
+							p2p_relay_setup,
 						)
 						.await
 						.map(|r| r.0)
@@ -579,6 +599,7 @@ pub fn run() -> Result<()> {
 							cli.run.block_authoring_duration,
 							hwbench,
 							tunnel_config,
+							p2p_relay_setup,
 						)
 						.await
 						.map(|r| r.0)

@@ -10,6 +10,7 @@ pub mod pallet_acurast_domains;
 pub mod pallet_acurast_hyperdrive_ibc;
 pub mod pallet_acurast_hyperdrive_token;
 pub mod pallet_acurast_marketplace;
+pub mod pallet_acurast_p2p;
 pub mod pallet_acurast_processor_manager;
 pub mod pallet_acurast_processor_manager_onboarding_extension;
 pub mod pallet_acurast_token_claim;

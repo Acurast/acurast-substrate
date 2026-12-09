@@ -23,8 +23,8 @@ use acurast_runtime_common::{
 };
 
 use crate::{
-	AcurastMarketplace, AcurastProcessorManager, AllPalletsWithSystem, Aura, Balances, Runtime,
-	RuntimeCall,
+	AcurastMarketplace, AcurastP2p, AcurastProcessorManager, AllPalletsWithSystem, Aura, Balances,
+	Runtime, RuntimeCall,
 };
 
 /// Wrapper around [`AccountId32`] to allow the implementation of [`TryFrom<Vec<u8>>`].
@@ -66,7 +66,11 @@ pub type TransactionExtensionV0 = cumulus_pallet_weight_reclaim::StorageWeightRe
 		CheckNonce<
 			Runtime,
 			AcurastProcessorManager,
-			IsFundable<Runtime, AcurastProcessorManager, AcurastMarketplace>,
+			IsFundable<
+				Runtime,
+				AcurastProcessorManager,
+				IsFundable<Runtime, AcurastMarketplace, AcurastP2p>,
+			>,
 		>,
 		frame_system::CheckWeight<Runtime>,
 		pallet_transaction_payment::ChargeTransactionPayment<Runtime>,

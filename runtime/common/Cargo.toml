@@ -37,6 +37,7 @@ pallet-acurast-candidate-preselection = { workspace = true }
 pallet-acurast-token-claim = { workspace = true }
 pallet-acurast-token-conversion = { workspace = true }
 pallet-acurast-domains = { workspace = true }
+pallet-acurast-p2p = { workspace = true }
 
 # Substrate
 frame-benchmarking = { workspace = true, optional = true }
@@ -132,6 +133,7 @@ std = [
 	"cumulus-pallet-weight-reclaim/std",
 	"pallet-acurast-token-conversion/std",
 	"pallet-acurast-domains/std",
+	"pallet-acurast-p2p/std",
 	"pallet-session/std",
 	"pallet-sudo/std",
 	"pallet-referenda/std",

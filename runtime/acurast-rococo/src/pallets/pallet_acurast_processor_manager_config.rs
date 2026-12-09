@@ -8,7 +8,7 @@ use pallet_acurast::ManagerProviderForEligibleProcessor;
 #[cfg(feature = "runtime-benchmarks")]
 use crate::benchmarking;
 use crate::{
-	Acurast, AcurastCompute, AcurastMarketplace, AcurastProcessorManager, Balances,
+	Acurast, AcurastCompute, AcurastMarketplace, AcurastP2p, AcurastProcessorManager, Balances,
 	EnsureCouncilOrRoot, ManagerCollectionId, ProcessorManagerPalletId, RootAccountId, Runtime,
 	RuntimeHoldReason, Uniques,
 };
@@ -36,7 +36,7 @@ impl pallet_acurast_processor_manager::Config for Runtime {
 		AcurastProcessorManager,
 	>;
 	type AttestationHandler = Acurast;
-	type OnProcessorUnpaired = (Acurast, AcurastCompute, AcurastMarketplace);
+	type OnProcessorUnpaired = (Acurast, AcurastCompute, AcurastMarketplace, AcurastP2p);
 	type UpdateOrigin = EnsureCouncilOrRoot;
 	type PalletId = ProcessorManagerPalletId;
 	type WeightInfo = weight::pallet_acurast_processor_manager::WeightInfo<Self>;

@@ -378,8 +378,206 @@ where
 	})
 }
 
+/// P2P chain state read from the node's client.
+///
+/// Calls the P2P runtime API by name, so the node also runs with runtimes that have no P2P pallet:
+/// there every call fails and the relay refuses endpoints that are not allowlisted.
+struct ClientChainView<RuntimeApi> {
+	client: Arc<ParachainClient<RuntimeApi>>,
+}
+
+impl<RuntimeApi> acurast_p2p_relay::ChainView for ClientChainView<RuntimeApi>
+where
+	RuntimeApi: ConstructRuntimeApi<Block, ParachainClient<RuntimeApi>> + Send + Sync + 'static,
+	RuntimeApi::RuntimeApi: RuntimeApiCollection,
+{
+	type Hash = Hash;
+
+	fn best_hash(&self) -> Hash {
+		use sp_blockchain::HeaderBackend;
+		self.client.info().best_hash
+	}
+
+	/// Read from storage, without a runtime call: anyone can connect with a fresh key.
+	fn is_known(&self, at: Hash, id: &acurast_p2p_relay::EndpointId) -> Result<bool, String> {
+		use sc_client_api::StorageProvider;
+		for map in P2P_ENDPOINT_MAPS {
+			let key = sp_storage::StorageKey(p2p_endpoint_key(map, id));
+			if self.client.storage(at, &key).map_err(|e| e.to_string())?.is_some() {
+				return Ok(true);
+			}
+		}
+		Ok(false)
+	}
+
+	fn roles(&self, at: Hash, id: &acurast_p2p_relay::EndpointId) -> Result<u8, String> {
+		self.call::<pallet_acurast_p2p::Roles>(at, "P2pApi_roles", id)
+			.map(|roles| roles.0)
+	}
+
+	fn relay_nodes(&self, at: Hash) -> Result<Vec<acurast_p2p_relay::RelayNodeInfo>, String> {
+		let nodes: Vec<(
+			pallet_acurast_p2p::EndpointId,
+			pallet_acurast_p2p::RelayNode<acurast_runtime_common::types::AccountId>,
+		)> = self.call(at, "P2pApi_relay_nodes", &())?;
+		Ok(nodes
+			.into_iter()
+			.map(|(id, node)| acurast_p2p_relay::RelayNodeInfo { id, url: node.url.into_inner() })
+			.collect())
+	}
+
+	fn block_number(&self, at: Hash) -> Result<u32, String> {
+		use sp_blockchain::HeaderBackend;
+		self.client
+			.number(at)
+			.map_err(|e| e.to_string())?
+			.ok_or_else(|| format!("unknown block {at}"))
+	}
+
+	fn assignment_notices(&self, at: Hash) -> Result<acurast_p2p_relay::AssignmentNotices, String> {
+		self.call(at, "P2pApi_assignment_notices", &())
+	}
+
+	fn endpoint_owner(
+		&self,
+		at: Hash,
+		id: &acurast_p2p_relay::EndpointId,
+	) -> Result<Option<String>, String> {
+		let owner: Option<acurast_runtime_common::types::AccountId> =
+			self.call(at, "P2pApi_endpoint_owner", id)?;
+		Ok(owner.map(|account| account.to_string()))
+	}
+}
+
+impl<RuntimeApi> ClientChainView<RuntimeApi>
+where
+	RuntimeApi: ConstructRuntimeApi<Block, ParachainClient<RuntimeApi>> + Send + Sync + 'static,
+	RuntimeApi::RuntimeApi: RuntimeApiCollection,
+{
+	fn call<R: parity_scale_codec::Decode>(
+		&self,
+		at: Hash,
+		method: &str,
+		args: &impl parity_scale_codec::Encode,
+	) -> Result<R, String> {
+		use sc_client_api::{CallExecutor, ExecutorProvider};
+
+		let output = self
+			.client
+			.executor()
+			.call(at, method, &args.encode(), sp_core::traits::CallContext::Offchain)
+			.map_err(|e| format!("{method} failed: {e}"))?;
+		R::decode(&mut &output[..]).map_err(|e| format!("{method} returned invalid data: {e}"))
+	}
+}
+
+/// Storage maps of the P2P pallet keyed by endpoint id with `Blake2_128Concat`: an endpoint is
+/// known while it has an entry in one of them.
+const P2P_ENDPOINT_MAPS: [&[u8]; 2] = [b"EndpointOwner", b"RelayNodes"];
+
+/// Assignment notices are sent for at most this many blocks of one finality notification, the
+/// latest ones: the minimum time between a match and the start of its execution (5 minutes) in
+/// blocks. Notices for older blocks would come too late.
+const MAX_NOTICE_BLOCKS: usize = 50;
+
+/// `twox_128(pallet) ++ twox_128(map)` of the P2P pallet's storage map `map`.
+fn p2p_map_prefix(map: &[u8]) -> Vec<u8> {
+	[sp_io::hashing::twox_128(b"AcurastP2p"), sp_io::hashing::twox_128(map)].concat()
+}
+
+/// Key of the endpoint `id` in the P2P pallet's storage map `map`.
+fn p2p_endpoint_key(map: &[u8], id: &acurast_p2p_relay::EndpointId) -> Vec<u8> {
+	[p2p_map_prefix(map).as_slice(), &sp_io::hashing::blake2_128(id), id].concat()
+}
+
+/// The endpoint whose entry `key` is, if `key` belongs to one of the maps with `prefixes`.
+fn p2p_endpoint_of_key(prefixes: &[Vec<u8>], key: &[u8]) -> Option<acurast_p2p_relay::EndpointId> {
+	prefixes.iter().find_map(|prefix| {
+		let rest = key.strip_prefix(prefix.as_slice())?;
+		(rest.len() == 16 + 32).then(|| rest[16..].try_into().expect("32 bytes"))
+	})
+}
+
+/// Starts the relay node: the relay, with access control backed by the chain state of
+/// `client`, and the node's endpoint. The metrics of the processors' network reports go to
+/// `prometheus_registry`.
+fn start_p2p_relay<RuntimeApi>(
+	setup: acurast_p2p_relay::RelaySetup,
+	node_secret: [u8; 32],
+	client: Arc<ParachainClient<RuntimeApi>>,
+	task_manager: &TaskManager,
+	prometheus_registry: Option<&Registry>,
+) where
+	RuntimeApi: ConstructRuntimeApi<Block, ParachainClient<RuntimeApi>> + Send + Sync + 'static,
+	RuntimeApi::RuntimeApi: RuntimeApiCollection,
+{
+	use futures::StreamExt;
+	use sc_client_api::BlockchainEvents;
+
+	let best_blocks = client
+		.import_notification_stream()
+		.filter_map(|n| futures::future::ready(n.is_new_best.then_some(n.hash)));
+	// Finality may skip blocks: those are in the tree route, of which only the latest count.
+	let finalized_blocks = client.finality_notification_stream().flat_map(|n| {
+		let blocks: Vec<_> = n.tree_route.iter().copied().chain(std::iter::once(n.hash)).collect();
+		let skipped = blocks.len().saturating_sub(MAX_NOTICE_BLOCKS);
+		if skipped > 0 {
+			log::debug!(target: "p2p-assignments", "No notices for {skipped} older finalized blocks");
+		}
+		futures::stream::iter(blocks.into_iter().skip(skipped))
+	});
+	// Endpoints whose registration or relay entry a block deleted. Blocks imported by warp or
+	// state sync have no notifications: those endpoints are refused on their next connection.
+	let prefixes: Vec<_> = P2P_ENDPOINT_MAPS.iter().map(|map| p2p_map_prefix(map)).collect();
+	let removed_endpoints = match client.storage_changes_notification_stream(None, None) {
+		Ok(stream) => stream
+			.filter_map(move |n| {
+				let removed: Vec<_> = n
+					.changes
+					.iter()
+					.filter(|(child, _, value)| child.is_none() && value.is_none())
+					.filter_map(|(_, key, _)| p2p_endpoint_of_key(&prefixes, &key.0))
+					.collect();
+				futures::future::ready((!removed.is_empty()).then_some((n.block, removed)))
+			})
+			.boxed(),
+		Err(e) => {
+			log::warn!(target: "p2p-relay", "No storage notifications, removed endpoints stay connected: {e}");
+			futures::stream::pending().boxed()
+		},
+	};
+	let chain = Arc::new(ClientChainView { client });
+	let tasks = acurast_p2p_relay::tasks(
+		setup,
+		node_secret,
+		chain,
+		best_blocks,
+		finalized_blocks,
+		removed_endpoints,
+		prometheus_registry,
+	);
+
+	let spawn = task_manager.spawn_handle();
+	spawn.spawn("p2p-relay", None, tasks.relay);
+	spawn.spawn("p2p-endpoint", None, tasks.endpoint);
+	if let Some(listing) = tasks.listing {
+		spawn.spawn("p2p-relay-listing", None, listing);
+	}
+}
+
+/// The node's Ed25519 network key, which is also the identity of its P2P endpoint.
+fn node_secret(config: &Configuration) -> sc_service::error::Result<[u8; 32]> {
+	let keypair = config.network.node_key.clone().into_keypair()?;
+	let secret = keypair.secret();
+	secret
+		.as_ref()
+		.try_into()
+		.map_err(|_| sc_service::Error::Other("node key is not 32 bytes".into()))
+}
+
 /// This is the actual implementation that is abstract over the executor and the runtime api.
 #[sc_tracing::logging::prefix_logs_with("Parachain")]
+#[allow(clippy::too_many_arguments)]
 async fn start_node_impl<RuntimeApi>(
 	parachain_config: Configuration,
 	polkadot_config: Configuration,
@@ -388,12 +586,18 @@ async fn start_node_impl<RuntimeApi>(
 	block_authoring_duration: Duration,
 	hwbench: Option<sc_sysinfo::HwBench>,
 	tunnel_config: Option<tunnel_server::ServerConfig>,
+	p2p_relay: Option<acurast_p2p_relay::RelaySetup>,
 ) -> sc_service::error::Result<(TaskManager, Arc<ParachainClient<RuntimeApi>>)>
 where
 	RuntimeApi: ConstructRuntimeApi<Block, ParachainClient<RuntimeApi>> + Send + Sync + 'static,
 	RuntimeApi::RuntimeApi: RuntimeApiCollection,
 {
 	let parachain_config = prepare_node_config(parachain_config);
+	// The P2P endpoint has the node's network identity, read before the network takes the config.
+	let p2p_node_secret = match &p2p_relay {
+		Some(_) => Some(node_secret(&parachain_config)?),
+		None => None,
+	};
 
 	let params = new_partial(&parachain_config)?;
 	let (block_import, mut telemetry, telemetry_worker_handle) = params.other;
@@ -580,6 +784,16 @@ where
 		});
 	}
 
+	if let (Some(p2p_relay), Some(node_secret)) = (p2p_relay, p2p_node_secret) {
+		start_p2p_relay(
+			p2p_relay,
+			node_secret,
+			client.clone(),
+			&task_manager,
+			prometheus_registry.as_ref(),
+		);
+	}
+
 	Ok((task_manager, client))
 }
 
@@ -686,6 +900,7 @@ where
 
 /// Start a parachain node.
 // Rustfmt wants to format the closure with space identation.
+#[allow(clippy::too_many_arguments)]
 pub async fn start_parachain_node<RuntimeApi>(
 	parachain_config: Configuration,
 	polkadot_config: Configuration,
@@ -695,6 +910,7 @@ pub async fn start_parachain_node<RuntimeApi>(
 	// rpc_config: RpcConfig,
 	hwbench: Option<sc_sysinfo::HwBench>,
 	tunnel_config: Option<tunnel_server::ServerConfig>,
+	p2p_relay: Option<acurast_p2p_relay::RelaySetup>,
 ) -> sc_service::error::Result<(TaskManager, Arc<ParachainClient<RuntimeApi>>)>
 where
 	RuntimeApi: ConstructRuntimeApi<Block, ParachainClient<RuntimeApi>> + Send + Sync + 'static,
@@ -709,6 +925,46 @@ where
 		// rpc_config
 		hwbench,
 		tunnel_config,
+		p2p_relay,
 	)
 	.await
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A wrong key would make the relay refuse every endpoint.
+	#[test]
+	fn p2p_endpoint_keys_match_the_pallet() {
+		let id = [7; 32];
+		assert_eq!(
+			p2p_endpoint_key(b"EndpointOwner", &id),
+			pallet_acurast_p2p::EndpointOwner::<acurast_kusama_runtime::Runtime>::hashed_key_for(
+				id
+			)
+		);
+		assert_eq!(
+			p2p_endpoint_key(b"RelayNodes", &id),
+			pallet_acurast_p2p::RelayNodes::<acurast_kusama_runtime::Runtime>::hashed_key_for(id)
+		);
+		assert_eq!(
+			p2p_endpoint_key(b"EndpointOwner", &id),
+			pallet_acurast_p2p::EndpointOwner::<acurast_rococo_runtime::Runtime>::hashed_key_for(
+				id
+			)
+		);
+	}
+
+	#[test]
+	fn removed_endpoints_are_read_from_their_keys() {
+		let prefixes: Vec<_> = P2P_ENDPOINT_MAPS.iter().map(|map| p2p_map_prefix(map)).collect();
+		let id = [7; 32];
+		assert_eq!(p2p_endpoint_of_key(&prefixes, &p2p_endpoint_key(b"RelayNodes", &id)), Some(id));
+		assert_eq!(
+			p2p_endpoint_of_key(&prefixes, &p2p_endpoint_key(b"EndpointReserve", &id)),
+			None
+		);
+		assert_eq!(p2p_endpoint_of_key(&prefixes, &p2p_map_prefix(b"EndpointOwner")), None);
+	}
 }

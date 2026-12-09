@@ -10,8 +10,8 @@ use acurast_runtime_common::{
 #[cfg(feature = "runtime-benchmarks")]
 use crate::benchmarking;
 use crate::{
-	AcurastCompute, AcurastMarketplace, AcurastPalletId, AcurastProcessorManager, BundleIds,
-	CorePackageNames, CoreSignatureDigests, EnsureCouncilOrRoot, LitePackageNames,
+	AcurastCompute, AcurastMarketplace, AcurastP2p, AcurastPalletId, AcurastProcessorManager,
+	BundleIds, CorePackageNames, CoreSignatureDigests, EnsureCouncilOrRoot, LitePackageNames,
 	LiteSignatureDigests, PackageNames, Runtime, SignatureDigests,
 };
 
@@ -39,7 +39,8 @@ impl pallet_acurast::Config for Runtime {
 	type JobHooks = pallet_acurast_marketplace::Pallet<Runtime>;
 	type ProcessorVersion = pallet_acurast::Version;
 	type ProcessorInfoProvider = AcurastProcessorInfoProvider<Self>;
-	type OnProcessorInvalidated = (AcurastProcessorManager, AcurastCompute, AcurastMarketplace);
+	type OnProcessorInvalidated =
+		(AcurastProcessorManager, AcurastCompute, AcurastMarketplace, AcurastP2p);
 	type MaxVersions = MaxVersions;
 	type UpdateOrigin = EnsureCouncilOrRoot;
 	type WeightInfo = weight::pallet_acurast::WeightInfo<Self>;

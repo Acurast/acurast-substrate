@@ -15,7 +15,7 @@ members = [
 [workspace.package]
 authors = ["Papers AG"]
 repository = "https://github.com/acurast"
-version = "0.27.3"
+version = "0.28.0"
 edition = "2021"
 
 [workspace.dependencies]
@@ -74,7 +74,7 @@ pallet-acurast-p2p = { path = "./pallets/p2p", default-features = false }
 acurast-p2p-proto = { git = "https://github.com/Acurast/acurast-tools", tag = "0.1.8", default-features = false }
 acurast-p2p-registry = { git = "https://github.com/Acurast/acurast-tools", tag = "0.1.8" }
 acurast-p2p-relay = { git = "https://github.com/Acurast/acurast-tools", tag = "0.1.8" }
-tunnel-server = { git = "https://github.com/Acurast/acurast-tools", tag = "0.1.8" }
+tunnel-server = { git = "https://github.com/Acurast/acurast-tools", tag = "0.1.9" }
 pallet-acurast-token-conversion = { path = "./pallets/token-conversion", default-features = false }
 pallet-acurast-domains = { path = "./pallets/domains", default-features = false }
 pallet-acurast-token-claim = { path = "./pallets/token-claim", default-features = false }

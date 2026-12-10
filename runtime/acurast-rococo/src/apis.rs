@@ -16,9 +16,9 @@ use sp_version::RuntimeVersion;
 use acurast_runtime_common::constants::SLOT_DURATION;
 
 use super::{
-	AccountId, AcurastP2p, Balance, Block, ConsensusHook, Executive, InherentDataExt, Nonce,
-	ParachainSystem, Runtime, RuntimeCall, RuntimeGenesisConfig, SessionKeys, System,
-	TransactionPayment, VERSION,
+	AccountId, AcurastDomains, AcurastP2p, Balance, Block, ConsensusHook, Executive,
+	InherentDataExt, Nonce, ParachainSystem, Runtime, RuntimeCall, RuntimeGenesisConfig,
+	SessionKeys, System, TransactionPayment, VERSION,
 };
 
 impl_runtime_apis! {
@@ -209,6 +209,16 @@ impl_runtime_apis! {
 
 		fn assignment_notices() -> Vec<(pallet_acurast_p2p::EndpointId, Vec<Vec<u8>>)> {
 			acurast_runtime_common::p2p::assignment_notices::<Runtime>()
+		}
+
+		fn removed_endpoints() -> Vec<pallet_acurast_p2p::EndpointId> {
+			AcurastP2p::removed_endpoints()
+		}
+	}
+
+	impl pallet_acurast_domains::runtime_api::DomainsApi<Block, AccountId> for Runtime {
+		fn revocations() -> Vec<pallet_acurast_domains::Revocation<AccountId>> {
+			AcurastDomains::revocations()
 		}
 	}
 

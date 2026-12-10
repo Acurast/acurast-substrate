@@ -41,3 +41,18 @@ pub struct Reservation<AccountId, Balance, BlockNumber> {
 	/// Account proposed as the next owner, until it accepts or the proposal is dropped.
 	pub pending_owner: Option<AccountId>,
 }
+
+/// Hashed with the runtime's hasher, the topic of the revocation events in `System::EventTopics`.
+pub const REVOCATION_TOPIC: &[u8] = b"acurast:domains:revocation";
+
+/// What a domains event ends for the tunnel agents authorized under it. See
+/// [`crate::runtime_api::DomainsApi::revocations`].
+#[derive(Debug, Encode, Decode, TypeInfo, Clone, PartialEq, Eq)]
+pub enum Revocation<AccountId> {
+	/// The domain `label` in zone `zone_id` was released or transferred.
+	Domain { zone_id: ZoneId, label: Label },
+	/// The host was added to the deny list, with all its subdomains.
+	Host(Host),
+	/// The deployer was added to the deny list.
+	Deployer(AccountId),
+}

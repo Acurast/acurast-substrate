@@ -16,8 +16,9 @@ use sp_version::RuntimeVersion;
 use acurast_runtime_common::constants::SLOT_DURATION;
 
 use super::{
-	AccountId, Balance, Block, ConsensusHook, Executive, InherentDataExt, Nonce, ParachainSystem,
-	Runtime, RuntimeCall, RuntimeGenesisConfig, SessionKeys, System, TransactionPayment, VERSION,
+	AccountId, AcurastDomains, Balance, Block, ConsensusHook, Executive, InherentDataExt, Nonce,
+	ParachainSystem, Runtime, RuntimeCall, RuntimeGenesisConfig, SessionKeys, System,
+	TransactionPayment, VERSION,
 };
 
 impl_runtime_apis! {
@@ -186,6 +187,12 @@ impl_runtime_apis! {
 		}
 		fn query_length_to_fee(length: u32) -> Balance {
 			TransactionPayment::length_to_fee(length)
+		}
+	}
+
+	impl pallet_acurast_domains::runtime_api::DomainsApi<Block, AccountId> for Runtime {
+		fn revocations() -> Vec<pallet_acurast_domains::Revocation<AccountId>> {
+			AcurastDomains::revocations()
 		}
 	}
 

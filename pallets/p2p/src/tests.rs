@@ -258,7 +258,9 @@ fn update_relay_nodes_adds_replaces_and_removes() {
 			set(2, "https://b.example.com")
 		]));
 		assert_eq!(RelayNodeCount::<Test>::get(), 2);
-		System::assert_last_event(Event::RelayNodesUpdated.into());
+		System::assert_last_event(
+			Event::RelayNodesUpdated { ids: vec![[1; 32], [2; 32]].try_into().unwrap() }.into(),
+		);
 
 		// Replacing an existing relay does not change the count.
 		assert_ok!(update_relays(vec![set(1, "https://a2.example.com:8443")]));
@@ -268,6 +270,9 @@ fn update_relay_nodes_adds_replaces_and_removes() {
 		assert_ok!(update_relays(vec![remove(2)]));
 		assert_eq!(RelayNodeCount::<Test>::get(), 1);
 		assert_eq!(RelayNodes::<Test>::get([2; 32]), None);
+		System::assert_last_event(
+			Event::RelayNodesUpdated { ids: vec![[2; 32]].try_into().unwrap() }.into(),
+		);
 	});
 }
 
@@ -519,5 +524,30 @@ fn processor_cleanup_keeps_endpoints_registered_by_non_processors() {
 		assert_ok!(P2p::remove_endpoint(RuntimeOrigin::signed(account(1)), endpoint_id(11)));
 		assert_eq!(reserved(1), 0);
 		assert_eq!(EndpointReserve::<Test>::get(endpoint_id(10)), None);
+	});
+}
+
+#[test]
+fn removed_endpoints_are_read_from_the_block_events() {
+	new_test_ext().execute_with(|| {
+		assert_ok!(register(1, 10));
+		assert_ok!(register(1, 11));
+		assert_ok!(P2p::remove_endpoint(RuntimeOrigin::signed(account(1)), endpoint_id(10)));
+		assert_ok!(update_relays(vec![
+			set(1, "https://a.example.com"),
+			set(2, "https://b.example.com")
+		]));
+		assert_ok!(update_relays(vec![remove(2)]));
+
+		assert_eq!(P2p::removed_endpoints(), vec![endpoint_id(10), [1; 32], [2; 32], [2; 32]]);
+
+		// Exactly the removals are indexed, for nodes to skip blocks without any.
+		assert_eq!(System::event_topics(P2p::removal_topic()).len(), 3);
+
+		// Events are per block.
+		System::reset_events();
+		assert!(P2p::removed_endpoints().is_empty());
+		assert_ok!(register(1, 12));
+		assert!(System::event_topics(P2p::removal_topic()).is_empty());
 	});
 }

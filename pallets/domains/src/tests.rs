@@ -136,6 +136,7 @@ fn claim_rejections() {
 		assert_noop!(claim(&BOB, ZONE, "other"), Error::<Test>::ZoneInactive);
 
 		assert_ok!(AcurastDomains::update_denied_deployers(RuntimeOrigin::root(), add(BOB)));
+		assert_eq!(last_event(), Event::DeniedDeployersUpdated { update: add(BOB) }.into());
 		assert_noop!(claim(&BOB, OTHER_ZONE, "other"), Error::<Test>::DeployerDenied);
 		assert_ok!(AcurastDomains::update_denied_deployers(RuntimeOrigin::root(), remove(BOB)));
 		assert_ok!(claim(&BOB, OTHER_ZONE, "other"));
@@ -492,10 +493,18 @@ fn deny_lists() {
 			add(host("evil.com"))
 		));
 		assert!(DeniedHosts::<Test>::contains_key(host("evil.com")));
+		assert_eq!(
+			last_event(),
+			Event::DeniedHostsUpdated { update: add(host("evil.com")) }.into()
+		);
 		assert_ok!(AcurastDomains::update_denied_hosts(
 			RuntimeOrigin::root(),
 			remove(host("evil.com"))
 		));
+		assert_eq!(
+			last_event(),
+			Event::DeniedHostsUpdated { update: remove(host("evil.com")) }.into()
+		);
 		assert!(!DeniedHosts::<Test>::contains_key(host("evil.com")));
 
 		assert_noop!(
@@ -504,5 +513,45 @@ fn deny_lists() {
 		);
 		assert_ok!(AcurastDomains::update_denied_deployers(RuntimeOrigin::root(), add(BOB)));
 		assert!(DeniedDeployers::<Test>::contains_key(BOB));
+	});
+}
+
+#[test]
+fn revocations_are_read_from_the_block_events() {
+	new_test_ext().execute_with(|| {
+		setup_zones();
+		assert_ok!(claim(&ALICE, ZONE, "myapp"));
+		assert_ok!(claim(&ALICE, ZONE, "other"));
+		assert_ok!(propose(&ALICE, &BOB));
+		assert_ok!(accept(&BOB));
+		assert_ok!(AcurastDomains::release(RuntimeOrigin::signed(ALICE), ZONE, label("other")));
+		assert_ok!(AcurastDomains::update_denied_hosts(
+			RuntimeOrigin::root(),
+			add(host("evil.com"))
+		));
+		assert_ok!(AcurastDomains::update_denied_hosts(
+			RuntimeOrigin::root(),
+			remove(host("evil.com"))
+		));
+		assert_ok!(AcurastDomains::update_denied_deployers(RuntimeOrigin::root(), add(CHARLIE)));
+
+		assert_eq!(
+			AcurastDomains::revocations(),
+			vec![
+				Revocation::Domain { zone_id: ZONE, label: label("myapp") },
+				Revocation::Domain { zone_id: ZONE, label: label("other") },
+				Revocation::Host(host("evil.com")),
+				Revocation::Deployer(CHARLIE),
+			]
+		);
+
+		// Exactly the revocations are indexed, for nodes to skip blocks without any.
+		assert_eq!(System::event_topics(AcurastDomains::revocation_topic()).len(), 4);
+
+		// Events are per block.
+		System::reset_events();
+		assert!(AcurastDomains::revocations().is_empty());
+		assert_ok!(claim(&ALICE, ZONE, "third"));
+		assert!(System::event_topics(AcurastDomains::revocation_topic()).is_empty());
 	});
 }

@@ -11,6 +11,7 @@ mod tests;
 
 #[cfg(feature = "runtime-benchmarks")]
 mod benchmarking;
+pub mod runtime_api;
 mod traits;
 mod types;
 pub mod utils;
@@ -106,7 +107,6 @@ pub mod pallet {
 	pub type DeniedDeployers<T: Config> = StorageMap<_, Blake2_128Concat, T::AccountId, ()>;
 
 	#[pallet::event]
-	#[pallet::generate_deposit(pub(super) fn deposit_event)]
 	pub enum Event<T: Config> {
 		DomainClaimed {
 			zone_id: ZoneId,
@@ -152,8 +152,12 @@ pub mod pallet {
 		BannedLabelsUpdated {
 			zone_id: ZoneId,
 		},
-		DeniedHostsUpdated,
-		DeniedDeployersUpdated,
+		DeniedHostsUpdated {
+			update: ListUpdate<Host>,
+		},
+		DeniedDeployersUpdated {
+			update: ListUpdate<T::AccountId>,
+		},
 	}
 
 	#[pallet::error]
@@ -436,7 +440,7 @@ pub mod pallet {
 				ListUpdateOperation::Remove => DeniedHosts::<T>::remove(&update.item),
 			}
 
-			Self::deposit_event(Event::DeniedHostsUpdated);
+			Self::deposit_event(Event::DeniedHostsUpdated { update });
 			Ok(Pays::No.into())
 		}
 
@@ -453,7 +457,7 @@ pub mod pallet {
 				ListUpdateOperation::Remove => DeniedDeployers::<T>::remove(&update.item),
 			}
 
-			Self::deposit_event(Event::DeniedDeployersUpdated);
+			Self::deposit_event(Event::DeniedDeployersUpdated { update });
 			Ok(Pays::No.into())
 		}
 
@@ -522,6 +526,54 @@ pub mod pallet {
 	}
 
 	impl<T: Config> Pallet<T> {
+		/// The revocations among the events of the current block, for
+		/// [`crate::runtime_api::DomainsApi::revocations`].
+		pub fn revocations() -> sp_std::vec::Vec<Revocation<T::AccountId>>
+		where
+			<T as frame_system::Config>::RuntimeEvent: TryInto<Event<T>>,
+		{
+			frame_system::Pallet::<T>::read_events_no_consensus()
+				.filter_map(|record| record.event.try_into().ok())
+				.filter_map(|event| Self::revocation(&event))
+				.collect()
+		}
+
+		/// The topic in `System::EventTopics` of the revocation events: a node calls
+		/// [`crate::runtime_api::DomainsApi::revocations`] only at blocks that have it.
+		pub fn revocation_topic() -> T::Hash {
+			<T::Hashing as sp_runtime::traits::Hash>::hash(REVOCATION_TOPIC)
+		}
+
+		/// Deposits `event`, under [`Self::revocation_topic`] if it is a revocation.
+		pub(super) fn deposit_event(event: Event<T>) {
+			let topics = match Self::revocation(&event) {
+				Some(_) => sp_std::vec![Self::revocation_topic()],
+				None => sp_std::vec::Vec::new(),
+			};
+			frame_system::Pallet::<T>::deposit_event_indexed(&topics, event.into());
+		}
+
+		/// What `event` ends for the tunnel agents authorized under it, if anything.
+		fn revocation(event: &Event<T>) -> Option<Revocation<T::AccountId>> {
+			match event {
+				Event::DomainReleased { zone_id, label, .. }
+				| Event::DomainTransferred { zone_id, label, .. } => {
+					Some(Revocation::Domain { zone_id: *zone_id, label: label.clone() })
+				},
+				Event::DeniedHostsUpdated { update }
+					if update.operation == ListUpdateOperation::Add =>
+				{
+					Some(Revocation::Host(update.item.clone()))
+				},
+				Event::DeniedDeployersUpdated { update }
+					if update.operation == ListUpdateOperation::Add =>
+				{
+					Some(Revocation::Deployer(update.item.clone()))
+				},
+				_ => None,
+			}
+		}
+
 		/// Refunds the owner of a reservation already taken out of `Reservations` and cleans up.
 		fn do_release(
 			zone_id: ZoneId,

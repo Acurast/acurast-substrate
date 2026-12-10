@@ -43,6 +43,11 @@ struct Args {
 	/// a local test relay.
 	#[arg(long)]
 	root_cert: Option<std::path::PathBuf>,
+
+	/// Stay connected this many seconds once admitted, and report whether the relay closes the
+	/// connection in that time.
+	#[arg(long)]
+	hold: Option<u64>,
 }
 
 #[tokio::main]
@@ -84,7 +89,26 @@ async fn main() -> Result<(), String> {
 	let relay = ClientBuilder::new(args.relay_url.clone(), secret, DnsResolver::new())
 		.tls_client_config(tls.clone());
 	match tokio::time::timeout(TIMEOUT, relay.connect()).await {
-		Ok(Ok(_client)) => println!("[ok]   relay {} admitted this endpoint", args.relay_url),
+		Ok(Ok(mut client)) => {
+			println!("[ok]   relay {} admitted this endpoint", args.relay_url);
+			if let Some(secs) = args.hold {
+				let closed = tokio::time::timeout(Duration::from_secs(secs), async {
+					use futures::SinkExt;
+					use iroh_relay::protos::relay::{ClientToRelayMsg, RelayToClientMsg};
+					while let Some(Ok(msg)) = client.next().await {
+						if let RelayToClientMsg::Ping(data) = msg {
+							if client.send(ClientToRelayMsg::Pong(data)).await.is_err() {
+								break;
+							}
+						}
+					}
+				});
+				match closed.await {
+					Ok(()) => println!("[closed] relay closed the connection"),
+					Err(_) => println!("[open] still connected after {secs}s"),
+				}
+			}
+		},
 		Ok(Err(e)) => println!("[fail] relay {} refused or failed: {e}", args.relay_url),
 		Err(_) => println!("[fail] relay {} did not answer within {TIMEOUT:?}", args.relay_url),
 	}

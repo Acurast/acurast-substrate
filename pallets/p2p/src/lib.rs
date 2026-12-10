@@ -100,14 +100,13 @@ pub mod pallet {
 	pub type EndpointDeposit<T: Config> = StorageValue<_, BalanceOf<T>, OptionQuery>;
 
 	#[pallet::event]
-	#[pallet::generate_deposit(pub(super) fn deposit_event)]
 	pub enum Event<T: Config> {
 		/// `who` registered the endpoint `id`.
 		EndpointRegistered { who: T::AccountId, id: EndpointId },
 		/// The endpoint `id` of `who` was removed.
 		EndpointRemoved { who: T::AccountId, id: EndpointId },
-		/// The set of relay nodes changed.
-		RelayNodesUpdated,
+		/// The relay nodes `ids` were set or removed.
+		RelayNodesUpdated { ids: BoundedVec<EndpointId, T::MaxRelayUpdates> },
 		/// The deposit for new endpoint registrations changed; `None` closes registration to
 		/// accounts that are not processors.
 		EndpointDepositSet { amount: Option<BalanceOf<T>> },
@@ -227,6 +226,14 @@ pub mod pallet {
 		) -> DispatchResult {
 			T::UpdateOrigin::ensure_origin(origin)?;
 
+			let ids = BoundedVec::truncate_from(
+				updates
+					.iter()
+					.map(|update| match update {
+						RelayNodeUpdate::Set { id, .. } | RelayNodeUpdate::Remove { id } => *id,
+					})
+					.collect(),
+			);
 			let mut count = RelayNodeCount::<T>::get();
 			for update in updates {
 				match update {
@@ -250,7 +257,7 @@ pub mod pallet {
 			ensure!(count <= T::MaxRelayNodes::get(), Error::<T>::TooManyRelayNodes);
 			RelayNodeCount::<T>::put(count);
 
-			Self::deposit_event(Event::RelayNodesUpdated);
+			Self::deposit_event(Event::RelayNodesUpdated { ids });
 			Ok(())
 		}
 
@@ -270,6 +277,43 @@ pub mod pallet {
 	}
 
 	impl<T: Config> Pallet<T> {
+		/// The endpoints the events of the current block removed, or may have, for
+		/// [`crate::runtime_api::P2pApi::removed_endpoints`].
+		pub fn removed_endpoints() -> Vec<EndpointId>
+		where
+			<T as frame_system::Config>::RuntimeEvent: TryInto<Event<T>>,
+		{
+			frame_system::Pallet::<T>::read_events_no_consensus()
+				.filter_map(|record| record.event.try_into().ok())
+				.flat_map(|event| Self::removed(&event))
+				.collect()
+		}
+
+		/// The topic in `System::EventTopics` of the events that remove endpoints: a node calls
+		/// [`crate::runtime_api::P2pApi::removed_endpoints`] only at blocks that have it.
+		pub fn removal_topic() -> T::Hash {
+			<T::Hashing as sp_runtime::traits::Hash>::hash(REMOVAL_TOPIC)
+		}
+
+		/// Deposits `event`, under [`Self::removal_topic`] if it removes endpoints.
+		pub(super) fn deposit_event(event: Event<T>) {
+			let topics = if Self::removed(&event).is_empty() {
+				Vec::new()
+			} else {
+				sp_std::vec![Self::removal_topic()]
+			};
+			frame_system::Pallet::<T>::deposit_event_indexed(&topics, event.into());
+		}
+
+		/// The endpoints `event` removed, or may have.
+		fn removed(event: &Event<T>) -> Vec<EndpointId> {
+			match event {
+				Event::EndpointRemoved { id, .. } => sp_std::vec![*id],
+				Event::RelayNodesUpdated { ids } => ids.to_vec(),
+				_ => Vec::new(),
+			}
+		}
+
 		fn is_valid_proof(who: &T::AccountId, id: &EndpointId, proof: &[u8; 64]) -> bool {
 			let genesis = frame_system::Pallet::<T>::block_hash(BlockNumberFor::<T>::zero());
 			let Ok(genesis) = <[u8; 32]>::try_from(genesis.as_ref()) else {

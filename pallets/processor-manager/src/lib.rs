@@ -1,6 +1,7 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 
 mod functions;
+pub mod migration;
 pub mod onboarding;
 mod traits;
 mod types;
@@ -28,16 +29,19 @@ pub use types::*;
 #[frame_support::pallet]
 pub mod pallet {
 	use frame_support::{
-		dispatch::{DispatchResultWithPostInfo, PostDispatchInfo},
+		dispatch::DispatchResultWithPostInfo,
 		pallet_prelude::*,
 		sp_runtime::traits::{CheckedAdd, IdentifyAccount, StaticLookup, Verify},
 		traits::{
 			fungible::{InspectHold, MutateHold},
 			Currency, EnsureOrigin, Get, UnixTime,
 		},
-		Blake2_128, Blake2_128Concat, Parameter,
+		Blake2_128, Blake2_128Concat, PalletId, Parameter,
 	};
-	use frame_system::{ensure_signed, pallet_prelude::OriginFor};
+	use frame_system::{
+		ensure_signed,
+		pallet_prelude::{BlockNumberFor, OriginFor},
+	};
 	use parity_scale_codec::MaxEncodedLen;
 	use sp_std::prelude::*;
 
@@ -71,7 +75,6 @@ pub mod pallet {
 		type ManagerId: Parameter + Member + MaxEncodedLen + Copy + CheckedAdd + From<u128>;
 		type ManagerIdProvider: ManagerIdProvider<Self::AccountId, Self::ManagerId>;
 		type ComputeHooks: ComputeHooks<Self::AccountId, Self::ManagerId, BalanceFor<Self>>;
-		type ProcessorAssetRecovery: ProcessorAssetRecovery<Self>;
 		type MaxPairingUpdates: Get<u32>;
 		type MaxProcessorsInSetUpdateInfo: Get<u32>;
 		type Counter: Parameter + Member + MaxEncodedLen + Copy + CheckedAdd + Ord + From<u8>;
@@ -101,6 +104,9 @@ pub mod pallet {
 		type RuntimeHoldReason: From<HoldReason>;
 		type AttestationHandler: AttestationValidator<Self::AccountId>;
 		type UpdateOrigin: EnsureOrigin<Self::RuntimeOrigin>;
+		/// Its derived account funds processor onboarding.
+		#[pallet::constant]
+		type PalletId: Get<PalletId>;
 		type OnProcessorUnpaired: OnProcessorUnpaired<Self::AccountId>;
 		type WeightInfo: WeightInfo;
 		type ExtensionWeightInfo: ExtensionWeightInfo;
@@ -111,7 +117,7 @@ pub mod pallet {
 	#[pallet::genesis_config]
 	pub struct GenesisConfig<T: Config> {
 		pub api_version: u32,
-		pub onboarding_settings: Option<OnboardingSettings<BalanceFor<T>, T::AccountId>>,
+		pub onboarding_settings: Option<OnboardingSettings<BalanceFor<T>>>,
 	}
 
 	impl<T: Config> Default for GenesisConfig<T> {
@@ -201,14 +207,14 @@ pub mod pallet {
 	#[pallet::storage]
 	#[pallet::getter(fn processor_onboarding_settings)]
 	pub(super) type ProcessorOnboardingSettings<T: Config> =
-		StorageValue<_, OnboardingSettings<BalanceFor<T>, T::AccountId>, OptionQuery>;
+		StorageValue<_, OnboardingSettings<BalanceFor<T>>, OptionQuery>;
 
 	#[pallet::storage]
 	#[pallet::getter(fn processor_migration_data)]
 	pub(super) type ProcessorMigrationData<T: Config> =
 		StorageMap<_, Blake2_128Concat, T::AccountId, Proof<T::Proof>>;
 
-	pub(crate) const STORAGE_VERSION: StorageVersion = StorageVersion::new(1);
+	pub(crate) const STORAGE_VERSION: StorageVersion = StorageVersion::new(2);
 
 	#[pallet::pallet]
 	#[pallet::storage_version(STORAGE_VERSION)]
@@ -268,6 +274,13 @@ pub mod pallet {
 		CallDeprecated,
 	}
 
+	#[pallet::hooks]
+	impl<T: Config> Hooks<BlockNumberFor<T>> for Pallet<T> {
+		fn on_runtime_upgrade() -> Weight {
+			crate::migration::on_runtime_upgrade::<T>()
+		}
+	}
+
 	#[pallet::call]
 	impl<T: Config> Pallet<T>
 	where
@@ -321,29 +334,17 @@ pub mod pallet {
 			Err(Error::<T>::CallDeprecated.into())
 		}
 
+		/// DEPRECATED and permanently disabled.
 		#[pallet::call_index(2)]
-		#[pallet::weight(T::WeightInfo::recover_funds())]
+		#[pallet::weight(T::DbWeight::get().reads(1))]
+		#[allow(unused_variables)]
 		pub fn recover_funds(
 			origin: OriginFor<T>,
 			processor: <T::Lookup as StaticLookup>::Source,
 			destination: <T::Lookup as StaticLookup>::Source,
 		) -> DispatchResultWithPostInfo {
-			let who = ensure_signed(origin)?;
-			let processor_account_id = <T::Lookup as StaticLookup>::lookup(processor)?;
-			_ = Self::ensure_managed(&who, &processor_account_id)?;
-			let destination_account_id = <T::Lookup as StaticLookup>::lookup(destination)?;
-
-			T::ProcessorAssetRecovery::recover_assets(
-				&processor_account_id,
-				&destination_account_id,
-			)?;
-
-			Self::deposit_event(Event::<T>::ProcessorFundsRecovered(
-				processor_account_id,
-				destination_account_id,
-			));
-
-			Ok(().into())
+			let _ = ensure_signed(origin)?;
+			Err(Error::<T>::CallDeprecated.into())
 		}
 
 		#[pallet::call_index(3)]
@@ -378,7 +379,7 @@ pub mod pallet {
 		}
 
 		#[pallet::call_index(5)]
-		#[pallet::weight(T::WeightInfo::heartbeat_with_version())]
+		#[pallet::weight(Pallet::<T>::heartbeat_weights(0).full)]
 		pub fn heartbeat_with_version(
 			origin: OriginFor<T>,
 			version: Version,
@@ -386,30 +387,7 @@ pub mod pallet {
 			let who = ensure_signed(origin)?;
 			_ = Self::manager_id_for_processor(&who).ok_or(Error::<T>::ProcessorHasNoManager)?;
 
-			let now = T::UnixTime::now().as_millis();
-
-			<ProcessorHeartbeat<T>>::insert(&who, now);
-			<ProcessorVersion<T>>::insert(&who, version);
-
-			Self::deposit_event(Event::<T>::ProcessorHeartbeatWithVersion(who.clone(), version));
-
-			let Some(manager) = T::ManagerProviderForEligibleProcessor::lookup(&who) else {
-				return Ok(().into());
-			};
-
-			let result = T::ComputeHooks::commit(&who, &manager, &[]);
-			match result {
-				(_, true, true) => Ok(().into()),
-				(_, false, false) => Ok(PostDispatchInfo {
-					actual_weight: Some(T::WeightInfo::heartbeat_with_version_no_claim()),
-					pays_fee: Pays::Yes,
-				}),
-				(_, true, false) => Ok(PostDispatchInfo {
-					actual_weight: Some(T::WeightInfo::heartbeat_with_version_metrics_claim()),
-					pays_fee: Pays::Yes,
-				}),
-				_ => Ok(().into()),
-			}
+			Ok(Some(Self::do_heartbeat(&who, version, &[])).into())
 		}
 
 		#[pallet::call_index(6)]
@@ -505,7 +483,7 @@ pub mod pallet {
 		/// We do not emit separate `ProcessorHeartbeatWithMetrics` for backwards compatibility of clients.
 		/// The version field allows to know if this event (and the potential subsequent ProcessorRewardSent) is emitted from [`Self::heartbeat_with_version`] or [`Self::heartbeat_with_metrics`] .
 		#[pallet::call_index(11)]
-		#[pallet::weight(T::WeightInfo::heartbeat_with_metrics(metrics.len() as u32))]
+		#[pallet::weight(Pallet::<T>::heartbeat_weights(metrics.len() as u32).full)]
 		pub fn heartbeat_with_metrics(
 			origin: OriginFor<T>,
 			version: Version,
@@ -514,35 +492,7 @@ pub mod pallet {
 			let who = ensure_signed(origin)?;
 			_ = Self::manager_id_for_processor(&who).ok_or(Error::<T>::ProcessorHasNoManager)?;
 
-			let now = T::UnixTime::now().as_millis();
-
-			<ProcessorHeartbeat<T>>::insert(&who, now);
-			<ProcessorVersion<T>>::insert(&who, version);
-
-			Self::deposit_event(Event::<T>::ProcessorHeartbeatWithVersion(who.clone(), version));
-
-			let Some(manager) = T::ManagerProviderForEligibleProcessor::lookup(&who) else {
-				return Ok(().into());
-			};
-
-			let result = T::ComputeHooks::commit(&who, &manager, metrics.as_ref());
-
-			match result {
-				(_, true, true) => Ok(().into()),
-				(_, false, false) => Ok(PostDispatchInfo {
-					actual_weight: Some(T::WeightInfo::heartbeat_with_metrics_no_claim(
-						metrics.len() as u32,
-					)),
-					pays_fee: Pays::Yes,
-				}),
-				(_, true, false) => Ok(PostDispatchInfo {
-					actual_weight: Some(T::WeightInfo::heartbeat_with_metrics_claim(
-						metrics.len() as u32
-					)),
-					pays_fee: Pays::Yes,
-				}),
-				_ => Ok(().into()),
-			}
+			Ok(Some(Self::do_heartbeat(&who, version, &metrics)).into())
 		}
 
 		#[pallet::call_index(13)]
@@ -552,7 +502,7 @@ pub mod pallet {
 			endpoint: Option<Endpoint>,
 		) -> DispatchResultWithPostInfo {
 			let who = ensure_signed(origin)?;
-			let (manager_id, _) = Self::do_get_or_create_manager_id(&who)?;
+			let manager_id = T::ManagerIdProvider::manager_id_for(&who)?;
 			if let Some(endpoint) = endpoint {
 				<ManagementEndpoint<T>>::insert(manager_id, endpoint);
 			} else {
@@ -601,7 +551,7 @@ pub mod pallet {
 		#[pallet::weight(T::WeightInfo::update_onboarding_settings())]
 		pub fn update_onboarding_settings(
 			origin: OriginFor<T>,
-			new_settings: Option<OnboardingSettings<BalanceFor<T>, T::AccountId>>,
+			new_settings: Option<OnboardingSettings<BalanceFor<T>>>,
 		) -> DispatchResultWithPostInfo {
 			<T as Config>::UpdateOrigin::ensure_origin(origin)?;
 

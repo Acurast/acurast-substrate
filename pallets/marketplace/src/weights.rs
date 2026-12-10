@@ -383,7 +383,13 @@ impl<T: frame_system::Config> crate::WeightInfo for WeightInfo<T> {
 			.saturating_add(T::DbWeight::get().writes(1))
 	}
 
-	fn cleanup_job_assignments() -> Weight {
+	fn cleanup_job_assignments(_x: u32) -> Weight {
+		Weight::from_parts(18_000_000, 0)
+			.saturating_add(Weight::from_parts(0, 4990))
+			.saturating_add(T::DbWeight::get().writes(1))
+	}
+
+	fn deregister_hook(_x: u32, _y: u32) -> Weight {
 		Weight::from_parts(18_000_000, 0)
 			.saturating_add(Weight::from_parts(0, 4990))
 			.saturating_add(T::DbWeight::get().writes(1))

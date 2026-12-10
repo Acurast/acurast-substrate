@@ -10,6 +10,7 @@ use sc_service::config::{BasePath, PrometheusConfig};
 use sp_runtime::traits::AccountIdConversion;
 
 use crate::{
+	benchmarking::P256RemarkBuilder,
 	chain_spec,
 	cli::{Cli, RelayChainCli, Subcommand},
 	service::{self, new_partial, IdentifyVariant, NetworkVariant},
@@ -447,7 +448,10 @@ pub fn run() -> Result<()> {
 					},
 				}),
 				BenchmarkCmd::Overhead(cmd) => runner.sync_run(|config| {
-					cmd.run_with_default_builder_and_spec::<acurast_runtime_common::opaque::Block, ReclaimHostFunctions>(
+					cmd.run_with_extrinsic_builder_and_spec::<acurast_runtime_common::opaque::Block, ReclaimHostFunctions>(
+						Box::new(|metadata, genesis, version| {
+							Box::new(P256RemarkBuilder::new(metadata, genesis, version))
+						}),
 						Some(config.chain_spec),
 					)
 				}),
@@ -502,6 +506,15 @@ pub fn run() -> Result<()> {
 				info!("Parachain Account: {}", parachain_account);
 				info!("Is collating: {}", if config.role.is_authority() { "yes" } else { "no" });
 
+				cli.run.p2p_relay.validate(config.role.is_authority(), &cli.run.tunnel)?;
+				let p2p_relay_setup = if cli.run.p2p_relay.p2p_relay {
+					Some(acurast_p2p_relay::build_config(
+						cli.run.p2p_relay.relay_options(&cli.run.tunnel, config.base_path.path()),
+					)?)
+				} else {
+					None
+				};
+
 				let tunnel_config = if cli.run.tunnel.tunnel {
 					let pub_port = cli
 						.run
@@ -522,9 +535,19 @@ pub fn run() -> Result<()> {
 						acme_staging: cli.run.tunnel.tunnel_acme_staging,
 						acme_renew_days_before_expiry: cli.run.tunnel.tunnel_acme_renew_days,
 						auth_handler: None,
+						agent_control: None,
 						acme_directory_url: None,
 						acme_root_ca_path: None,
 						h2_keepalive: Default::default(),
+						sni_passthrough: p2p_relay_setup
+							.as_ref()
+							.and_then(|setup| setup.behind_tunnel())
+							.map(|behind| tunnel_server::SniPassthrough {
+								hostname: behind.hostname.clone(),
+								target: behind.target,
+							})
+							.into_iter()
+							.collect(),
 					})
 				} else {
 					None
@@ -545,6 +568,7 @@ pub fn run() -> Result<()> {
 							cli.run.block_authoring_duration,
 							hwbench,
 							tunnel_config,
+							p2p_relay_setup,
 						)
 						.await
 						.map(|r| r.0)
@@ -560,6 +584,7 @@ pub fn run() -> Result<()> {
 							cli.run.block_authoring_duration,
 							hwbench,
 							tunnel_config,
+							p2p_relay_setup,
 						)
 						.await
 						.map(|r| r.0)
@@ -575,6 +600,7 @@ pub fn run() -> Result<()> {
 							cli.run.block_authoring_duration,
 							hwbench,
 							tunnel_config,
+							p2p_relay_setup,
 						)
 						.await
 						.map(|r| r.0)

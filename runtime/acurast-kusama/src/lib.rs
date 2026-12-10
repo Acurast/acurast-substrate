@@ -139,6 +139,10 @@ mod runtime {
 	// together with the versioned transaction extensions.
 	// #[runtime::pallet_index(56)]
 	// pub type VerifySignature = pallet_verify_signature;
+	#[runtime::pallet_index(57)]
+	pub type AcurastDomains = pallet_acurast_domains;
+	#[runtime::pallet_index(58)]
+	pub type AcurastP2p = pallet_acurast_p2p;
 }
 
 cumulus_pallet_parachain_system::register_validate_block! {

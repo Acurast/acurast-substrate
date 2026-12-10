@@ -6,7 +6,7 @@ use frame_system::RawOrigin;
 use hex_literal::hex;
 use sp_std::prelude::*;
 
-use acurast_common::{AttestationChain, JobRegistration, Script};
+use acurast_common::{AttestationChain, JobRegistration, Script, PUB_KEYS_MAX_LENGTH};
 
 use crate::{
 	utils::{validate_and_extract_attestation, validate_and_extract_attestation_with_rkp_cert},
@@ -184,6 +184,35 @@ fn environment<T: Config>(vars: u32) -> EnvironmentFor<T> {
 	}
 }
 
+/// Stores `n` environments for `job_id`, one per `processor` account `0..n`.
+fn fill_environments<T: Config>(job_id: &JobId<T::AccountId>, n: u32) {
+	for i in 0..n {
+		<ExecutionEnvironment<T>>::insert(
+			job_id,
+			account::<T::AccountId>("processor", i, SEED),
+			environment::<T>(1),
+		);
+	}
+}
+
+fn max_environment<T: Config>() -> EnvironmentFor<T> {
+	let key = vec![1u8; T::EnvKeyMaxSize::get() as usize];
+	let value = vec![2u8; T::EnvValueMaxSize::get() as usize];
+	Environment {
+		public_key: BoundedVec::truncate_from(vec![3u8; PUB_KEYS_MAX_LENGTH as usize]),
+		variables: BoundedVec::truncate_from(
+			(0..T::MaxEnvVars::get())
+				.map(|_| {
+					(
+						BoundedVec::truncate_from(key.clone()),
+						BoundedVec::truncate_from(value.clone()),
+					)
+				})
+				.collect::<Vec<_>>(),
+		),
+	}
+}
+
 #[benchmarks(
 	where
 		T: pallet_timestamp::Config<Moment = u64>,
@@ -216,30 +245,46 @@ mod benchmarks {
 	}
 
 	#[benchmark]
-	fn deregister() {
+	fn deregister(x: Linear<0, { T::MaxSlots::get() }>) {
 		set_timestamp::<T>(1000);
 		let (caller, _) = register_job::<T>(true, false);
 		let local_job_id = 1;
+		let job_id = (MultiOrigin::Acurast(caller.clone()), local_job_id);
+		for i in 0..x {
+			<ExecutionEnvironment<T>>::insert(
+				&job_id,
+				account::<T::AccountId>("processor", i, SEED),
+				max_environment::<T>(),
+			);
+		}
 
 		#[extrinsic_call]
 		_(RawOrigin::Signed(caller.clone()), local_job_id);
 
-		assert_last_event::<T>(
-			Event::<T>::JobRegistrationRemoved((MultiOrigin::Acurast(caller), local_job_id)).into(),
-		);
+		assert!(<ExecutionEnvironment<T>>::iter_key_prefix(&job_id).next().is_none());
+		assert_last_event::<T>(Event::<T>::JobRegistrationRemoved(job_id).into());
 	}
 
 	#[benchmark]
 	fn update_allowed_sources(x: Linear<1, { T::MaxAllowedSources::get() }>) {
 		set_timestamp::<T>(1000);
 		let (caller, _) = register_job::<T>(true, false);
+		let local_job_id = 1;
+		// Worst case: full stored list, every update scans all of it.
+		let stored: Vec<T::AccountId> = (0..T::MaxAllowedSources::get())
+			.map(|i| account("processor", i, SEED))
+			.collect();
+		<StoredJobRegistration<T>>::mutate(
+			&MultiOrigin::Acurast(caller.clone()),
+			local_job_id,
+			|r| r.as_mut().unwrap().allowed_sources = Some(stored.try_into().unwrap()),
+		);
 		let updates: Vec<AllowedSourcesUpdate<T::AccountId>> = (0..x)
 			.map(|i| AllowedSourcesUpdate {
-				operation: ListUpdateOperation::Add,
-				item: account("processor", i, SEED),
+				operation: ListUpdateOperation::Remove,
+				item: account("absent", i, SEED),
 			})
 			.collect();
-		let local_job_id = 1;
 
 		#[extrinsic_call]
 		_(RawOrigin::Signed(caller.clone()), local_job_id, updates.try_into().unwrap());
@@ -300,6 +345,10 @@ mod benchmarks {
 		set_timestamp::<T>(1000);
 		let (caller, _) = register_job::<T>(true, false);
 		let local_job_id = 1;
+		fill_environments::<T>(
+			&(MultiOrigin::Acurast(caller.clone()), local_job_id),
+			T::MaxSlots::get(),
+		);
 
 		#[extrinsic_call]
 		_(
@@ -324,6 +373,10 @@ mod benchmarks {
 		let environments: Vec<(T::AccountId, EnvironmentFor<T>)> =
 			(0..x).map(|j| (account("processor", j, SEED), environment::<T>(y))).collect();
 		let local_job_id = 1;
+		fill_environments::<T>(
+			&(MultiOrigin::Acurast(caller.clone()), local_job_id),
+			T::MaxSlots::get(),
+		);
 
 		#[extrinsic_call]
 		_(RawOrigin::Signed(caller), local_job_id, environments.try_into().unwrap());

@@ -1,9 +1,10 @@
 use core::ops::AddAssign as _;
 use frame_support::{
-	dispatch::{DispatchResult, DispatchResultWithPostInfo},
+	dispatch::{DispatchErrorWithPostInfo, DispatchResult, DispatchResultWithPostInfo},
 	ensure,
 	sp_runtime::{BoundedVec, DispatchError},
 	traits::Get,
+	weights::Weight,
 };
 use sp_std::prelude::*;
 
@@ -82,22 +83,46 @@ impl<T: Config> Pallet<T> {
 		Ok(().into())
 	}
 
-	pub fn deregister_for(job_id: JobId<T::AccountId>) -> DispatchResultWithPostInfo {
-		<T as Config>::JobHooks::deregister_hook(&job_id)?;
-		Self::clear_environment_for(&job_id);
+	/// Deregisters the job and returns the number of removed execution environments and the
+	/// weight used by the deregister hook.
+	pub fn deregister_for(
+		job_id: JobId<T::AccountId>,
+	) -> Result<(u32, Weight), DispatchErrorWithPostInfo> {
+		let hook_weight = <T as Config>::JobHooks::deregister_hook(&job_id)?
+			.actual_weight
+			.unwrap_or_else(<T as Config>::JobHooks::deregister_hook_weight);
+		let removed_environments = Self::clear_environment_for(&job_id);
 		<StoredJobRegistration<T>>::remove(&job_id.0, job_id.1);
 		<RequiredMinMetrics<T>>::remove(&job_id);
 		Self::deposit_event(Event::JobRegistrationRemoved(job_id));
-		Ok(().into())
+		Ok((removed_environments, hook_weight))
 	}
 
 	pub fn set_environment_for(
 		job_id: JobId<T::AccountId>,
 		environments: BoundedVec<(T::AccountId, EnvironmentFor<T>), T::MaxSlots>,
 	) -> Result<(), Error<T>> {
+		ensure!(
+			<StoredJobRegistration<T>>::contains_key(&job_id.0, job_id.1),
+			Error::<T>::JobRegistrationNotFound
+		);
+		// keep the prefix within what `clear_environment_for` can remove
+		let max = T::MaxSlots::get() as usize;
+		let mut stored = <ExecutionEnvironment<T>>::iter_key_prefix(&job_id).take(max).count();
 		for (source, env) in environments {
-			let _registration = <StoredJobRegistration<T>>::get(&job_id.0, job_id.1)
-				.ok_or(Error::<T>::JobRegistrationNotFound)?;
+			let exists = <ExecutionEnvironment<T>>::contains_key(&job_id, &source);
+			// an environment without variables releases the source's slot
+			if env.variables.is_empty() {
+				if exists {
+					<ExecutionEnvironment<T>>::remove(&job_id, &source);
+					stored = stored.saturating_sub(1);
+				}
+				continue;
+			}
+			if !exists {
+				ensure!(stored < max, Error::<T>::TooManyEnvironments);
+				stored += 1;
+			}
 			<ExecutionEnvironment<T>>::insert(&job_id, &source, env);
 		}
 
@@ -106,8 +131,9 @@ impl<T: Config> Pallet<T> {
 		Ok(())
 	}
 
-	pub fn clear_environment_for(job_id: &JobId<T::AccountId>) {
-		let _ = <ExecutionEnvironment<T>>::clear_prefix(job_id, T::MaxSlots::get(), None);
+	/// Removes up to [`Config::MaxSlots`] execution environments of the job from the backend and returns how many were removed.
+	pub fn clear_environment_for(job_id: &JobId<T::AccountId>) -> u32 {
+		<ExecutionEnvironment<T>>::clear_prefix(job_id, T::MaxSlots::get(), None).backend
 	}
 }
 

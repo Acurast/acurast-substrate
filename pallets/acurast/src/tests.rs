@@ -6,7 +6,10 @@ use acurast_common::{Environment, MinMetric, MultiOrigin};
 
 use crate::{
 	mock::*,
-	utils::{is_os_version_denied, validate_and_extract_attestation},
+	utils::{
+		is_os_version_denied, is_unrevocable_serial, validate_and_extract_attestation,
+		UNREVOCABLE_SERIALS,
+	},
 	AllowedSourcesUpdate, AttestationChain, CertificateRevocationListUpdate, Error, ListUpdate,
 	ListUpdateOperation, OsThreshold, Revokers, SerialNumber,
 };
@@ -629,6 +632,64 @@ fn test_update_revocation_list_by_revoker() {
 }
 
 #[test]
+fn test_update_revocation_list_rejects_unrevocable_serials() {
+	ExtBuilder.build().execute_with(|| {
+		let _ = Timestamp::set(RuntimeOrigin::none(), 1657363915001);
+		let attestation =
+			validate_and_extract_attestation::<Test>(&processor_account_id(), &attestation_chain())
+				.unwrap();
+		assert!(is_unrevocable_serial(&attestation.cert_ids[0].1));
+		assert!(is_unrevocable_serial(&attestation.cert_ids[3].1));
+		assert!(!is_unrevocable_serial(&cert_serial_number()));
+
+		assert_ok!(Acurast::update_revokers(
+			RuntimeOrigin::root(),
+			vec![ListUpdate { operation: ListUpdateOperation::Add, item: alice_account_id() }]
+				.try_into()
+				.unwrap(),
+		));
+		for serial in UNREVOCABLE_SERIALS {
+			let serial: SerialNumber = serial.to_vec().try_into().unwrap();
+			let updates = |operation| -> BoundedVec<_, _> {
+				vec![
+					CertificateRevocationListUpdate { operation, item: cert_serial_number() },
+					CertificateRevocationListUpdate { operation, item: serial.clone() },
+				]
+				.try_into()
+				.unwrap()
+			};
+			assert_err!(
+				Acurast::update_certificate_revocation_list(
+					RuntimeOrigin::signed(alice_account_id()),
+					updates(ListUpdateOperation::Add),
+				),
+				Error::<Test>::UnrevocableCertificate,
+			);
+			assert_eq!(None, Acurast::stored_revoked_certificate::<SerialNumber>(serial.clone()));
+			assert_eq!(
+				None,
+				Acurast::stored_revoked_certificate::<SerialNumber>(cert_serial_number())
+			);
+
+			assert_ok!(Acurast::update_certificate_revocation_list(
+				RuntimeOrigin::root(),
+				updates(ListUpdateOperation::Add),
+			));
+			assert_eq!(
+				Some(()),
+				Acurast::stored_revoked_certificate::<SerialNumber>(serial.clone())
+			);
+
+			assert_ok!(Acurast::update_certificate_revocation_list(
+				RuntimeOrigin::signed(alice_account_id()),
+				updates(ListUpdateOperation::Remove),
+			));
+			assert_eq!(None, Acurast::stored_revoked_certificate::<SerialNumber>(serial.clone()));
+		}
+	});
+}
+
+#[test]
 fn test_update_revocation_list_submit_attestation() {
 	ExtBuilder.build().execute_with(|| {
 		let updates = vec![CertificateRevocationListUpdate {
@@ -845,6 +906,16 @@ mod rkp {
 	}
 
 	#[test]
+	fn rkp_root_serial_is_unrevocable() {
+		let (account, chain) = genuine();
+		ExtBuilder.build().execute_with(|| {
+			setup();
+			let attestation = validate_and_extract_attestation::<Test>(&account, &chain).unwrap();
+			assert!(crate::utils::is_unrevocable_serial(&attestation.cert_ids[0].1));
+		});
+	}
+
+	#[test]
 	fn rkp_certificate_is_bound_on_attestation() {
 		let (account, chain) = genuine();
 		let mut without_root = chain.clone();
@@ -1053,4 +1124,111 @@ mod rkp {
 			);
 		});
 	}
+}
+
+#[test]
+fn deregister_charges_for_removed_environments_only() {
+	let mut ext = ExtBuilder.build();
+	let local_job_id = ext.execute_with(|| {
+		let local_job_id = Acurast::job_id_sequence() + 1;
+		assert_ok!(Acurast::register(
+			RuntimeOrigin::signed(alice_account_id()),
+			job_registration(None, false),
+		));
+		assert_ok!(Acurast::set_environment(
+			RuntimeOrigin::signed(alice_account_id()),
+			local_job_id,
+			processor_account_id(),
+			Environment {
+				public_key: BoundedVec::truncate_from(vec![1u8; 33]),
+				variables: bounded_vec![(bounded_vec![1], bounded_vec![2])],
+			},
+		));
+		local_job_id
+	});
+	// `clear_prefix` counts backend removals only
+	ext.commit_all().unwrap();
+	ext.execute_with(|| {
+		let post_info =
+			Acurast::deregister(RuntimeOrigin::signed(alice_account_id()), local_job_id).unwrap();
+
+		assert_eq!(
+			post_info.actual_weight,
+			Some(<<Test as crate::Config>::WeightInfo as crate::WeightInfo>::deregister(1))
+		);
+	});
+}
+
+#[test]
+fn set_environment_caps_environments_per_job() {
+	let source = |i: u32| {
+		let mut raw = [0u8; 32];
+		raw[..4].copy_from_slice(&i.to_le_bytes());
+		AccountId32::new(raw)
+	};
+	let env = || Environment {
+		public_key: BoundedVec::truncate_from(vec![1u8; 33]),
+		variables: bounded_vec![(bounded_vec![1], bounded_vec![2])],
+	};
+	let mut ext = ExtBuilder.build();
+	let job_id = ext.execute_with(|| {
+		let local_job_id = Acurast::job_id_sequence() + 1;
+		assert_ok!(Acurast::register(
+			RuntimeOrigin::signed(alice_account_id()),
+			job_registration(None, false),
+		));
+		assert_ok!(Acurast::set_environments(
+			RuntimeOrigin::signed(alice_account_id()),
+			local_job_id,
+			BoundedVec::truncate_from((0..64).map(|i| (source(i), env())).collect::<Vec<_>>()),
+		));
+		(MultiOrigin::Acurast(alice_account_id()), local_job_id)
+	});
+	ext.commit_all().unwrap();
+	ext.execute_with(|| {
+		assert_err!(
+			Acurast::set_environment(
+				RuntimeOrigin::signed(alice_account_id()),
+				job_id.1,
+				source(64),
+				env(),
+			),
+			Error::<Test>::TooManyEnvironments
+		);
+		assert_err!(
+			Acurast::set_environments(
+				RuntimeOrigin::signed(alice_account_id()),
+				job_id.1,
+				bounded_vec![(source(0), env()), (source(64), env())],
+			),
+			Error::<Test>::TooManyEnvironments
+		);
+		assert_ok!(Acurast::set_environment(
+			RuntimeOrigin::signed(alice_account_id()),
+			job_id.1,
+			source(63),
+			env(),
+		));
+
+		// an environment without variables releases a slot for a new source
+		assert_ok!(Acurast::set_environment(
+			RuntimeOrigin::signed(alice_account_id()),
+			job_id.1,
+			source(0),
+			Environment {
+				public_key: BoundedVec::truncate_from(vec![1u8; 33]),
+				variables: BoundedVec::default(),
+			},
+		));
+		assert!(!crate::ExecutionEnvironment::<Test>::contains_key(&job_id, source(0)));
+		assert_ok!(Acurast::set_environment(
+			RuntimeOrigin::signed(alice_account_id()),
+			job_id.1,
+			source(64),
+			env(),
+		));
+
+		assert_ok!(Acurast::deregister(RuntimeOrigin::signed(alice_account_id()), job_id.1));
+		assert_eq!(crate::ExecutionEnvironment::<Test>::iter_key_prefix(&job_id).count(), 0);
+	});
 }

@@ -3,13 +3,6 @@ use frame_support::pallet_prelude::{DispatchResult, Weight};
 
 use crate::{BalanceFor, Config, ProcessorPairingFor};
 
-pub trait ProcessorAssetRecovery<T: Config> {
-	fn recover_assets(
-		processor: &T::AccountId,
-		destination_account: &T::AccountId,
-	) -> DispatchResult;
-}
-
 pub trait OnboardingProvider<T: Config> {
 	fn validate_pairing(pairing: &ProcessorPairingFor<T>, is_multi: bool) -> DispatchResult;
 	fn validate_attestation(
@@ -27,7 +20,10 @@ pub trait OnboardingProvider<T: Config> {
 		amount: BalanceFor<T>,
 	) -> DispatchResult;
 	fn can_cover_fee(account: &T::AccountId, fee: BalanceFor<T>) -> (bool, BalanceFor<T>);
-	fn release_fee_funds(account: &T::AccountId, fee: BalanceFor<T>);
+	/// Releases up to `fee` from the onboarding hold and returns the amount released.
+	fn release_fee_funds(account: &T::AccountId, fee: BalanceFor<T>) -> BalanceFor<T>;
+	/// Puts up to `amount` of free balance back on the onboarding hold.
+	fn hold_fee_funds(account: &T::AccountId, amount: BalanceFor<T>);
 	fn pairing_for_call(
 		call: &T::RuntimeCall,
 	) -> Option<(&ProcessorPairingFor<T>, bool, Option<&AttestationChain>)>;
@@ -38,14 +34,15 @@ pub trait OnboardingProvider<T: Config> {
 /// Weight functions needed for pallet_acurast_processor_manager.
 pub trait WeightInfo {
 	fn update_processor_pairings(x: u32) -> Weight;
-	fn recover_funds() -> Weight;
 	fn heartbeat() -> Weight;
 	fn heartbeat_with_version() -> Weight;
 	fn heartbeat_with_version_no_claim() -> Weight;
 	fn heartbeat_with_version_metrics_claim() -> Weight;
+	fn heartbeat_with_version_no_commit() -> Weight;
 	fn heartbeat_with_metrics(x: u32) -> Weight;
 	fn heartbeat_with_metrics_no_claim(x: u32) -> Weight;
 	fn heartbeat_with_metrics_claim(x: u32) -> Weight;
+	fn heartbeat_with_metrics_no_commit(x: u32) -> Weight;
 	fn advertise_for() -> Weight;
 	fn update_binary_hash() -> Weight;
 	fn update_api_version() -> Weight;

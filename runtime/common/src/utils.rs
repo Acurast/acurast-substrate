@@ -1,12 +1,9 @@
-use frame_support::weights::constants::{ExtrinsicBaseWeight, WEIGHT_REF_TIME_PER_SECOND};
 use pallet_acurast::{
 	Attestation, AttestationSecurityLevel, BoundedAttestationContent, BoundedDeviceAttestation,
 	BoundedKeyDescription, IsFundableCall, VerifiedBootState,
 };
 use pallet_acurast_processor_manager::{Config as ProcessorManagerConfig, OnboardingProvider};
 use sp_std::prelude::*;
-
-use crate::{constants::MILLIUNIT, types::Balance};
 
 /// Resolves the account that pays the fee for `call` submitted by `who`.
 pub fn fee_payer<Runtime, P, OP>(
@@ -23,18 +20,6 @@ where
 	} else {
 		who.clone()
 	}
-}
-
-/// Returns the base transaction fee.
-pub fn base_tx_fee() -> Balance {
-	MILLIUNIT / 10
-}
-
-/// Returns the default fee per second.
-pub fn default_fee_per_second() -> u128 {
-	let base_weight = Balance::from(ExtrinsicBaseWeight::get().ref_time());
-	let base_tx_per_second = (WEIGHT_REF_TIME_PER_SECOND as u128) / base_weight;
-	base_tx_per_second * base_tx_fee()
 }
 
 pub fn check_attestation(
@@ -89,18 +74,20 @@ pub fn check_key_description(
 			.iter()
 			.map(|package_info| package_info.package_name.as_slice())
 			.collect::<Vec<_>>();
-		let is_package_name_allowed = package_names
-			.iter()
-			.all(|package_name| allowed_package_names.contains(package_name));
+		let is_package_name_allowed = !package_names.is_empty()
+			&& package_names
+				.iter()
+				.all(|package_name| allowed_package_names.contains(package_name));
 		if is_package_name_allowed {
 			let signature_digests = attestation_application_id
 				.signature_digests
 				.iter()
 				.map(|signature_digest| signature_digest.as_slice())
 				.collect::<Vec<_>>();
-			result = signature_digests
-				.iter()
-				.all(|digest| allowed_signature_digests.contains(digest));
+			result = !signature_digests.is_empty()
+				&& signature_digests
+					.iter()
+					.all(|digest| allowed_signature_digests.contains(digest));
 		}
 	}
 	result
@@ -114,4 +101,61 @@ pub fn check_device_attestation(
 		return allowed_bundle_ids.contains(&bundle_id.as_slice());
 	}
 	false
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use pallet_acurast::{
+		BoundedAttestationApplicationId, BoundedAttestationPackageInfo, BoundedAuthorizationList,
+		BoundedRootOfTrust,
+	};
+	use parity_scale_codec::Decode;
+
+	const PACKAGE: &[u8] = b"com.acurast.attested.executor";
+	const DIGEST: &[u8] = &[1; 32];
+
+	fn key_description(packages: &[&[u8]], digests: &[&[u8]]) -> BoundedKeyDescription {
+		let mut tee_enforced = BoundedAuthorizationList::decode(&mut &[0u8; 64][..]).unwrap();
+		tee_enforced.root_of_trust = Some(BoundedRootOfTrust {
+			verified_boot_key: Default::default(),
+			device_locked: true,
+			verified_boot_state: VerifiedBootState::Verified,
+			verified_boot_hash: None,
+		});
+		tee_enforced.attestation_application_id = Some(BoundedAttestationApplicationId {
+			package_infos: packages
+				.iter()
+				.map(|p| BoundedAttestationPackageInfo {
+					package_name: p.to_vec().try_into().unwrap(),
+					version: 1,
+				})
+				.collect::<Vec<_>>()
+				.try_into()
+				.unwrap(),
+			signature_digests: digests
+				.iter()
+				.map(|d| d.to_vec().try_into().unwrap())
+				.collect::<Vec<_>>()
+				.try_into()
+				.unwrap(),
+		});
+		BoundedKeyDescription {
+			attestation_security_level: AttestationSecurityLevel::TrustedEnvironemnt,
+			key_mint_security_level: AttestationSecurityLevel::TrustedEnvironemnt,
+			software_enforced: tee_enforced.clone(),
+			tee_enforced,
+		}
+	}
+
+	#[test]
+	fn check_key_description_rejects_empty_sets() {
+		let check = |p: &[&[u8]], d: &[&[u8]]| {
+			check_key_description(&key_description(p, d), &[PACKAGE], &[DIGEST])
+		};
+		assert!(check(&[PACKAGE], &[DIGEST]));
+		assert!(!check(&[], &[DIGEST]));
+		assert!(!check(&[PACKAGE], &[]));
+		assert!(!check(&[], &[]));
+	}
 }

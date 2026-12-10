@@ -1,0 +1,42 @@
+# Local network running the Canary runtime with a P2P relay node.
+# Generate the chain spec first with zombienet/canary-local-spec.sh (see README.md).
+
+[settings]
+provider = "native"
+
+[relaychain]
+default_command = "polkadot"
+chain = "rococo-local"
+
+[[relaychain.nodes]]
+name = "charlie"
+validator = true
+
+[[relaychain.nodes]]
+name = "dave"
+validator = true
+
+[[parachains]]
+id = 2001
+chain_spec_path = "zombienet/canary-local-raw.json"
+cumulus_based = true
+
+[[parachains.collators]]
+name = "Alice"
+command = "acurast-node"
+rpc_port = 8082
+args = ["--pruning=archive", "--database=rocksdb"]
+
+[[parachains.collators]]
+name = "Bob"
+command = "acurast-node"
+rpc_port = 8083
+args = ["--pruning=archive", "--database=rocksdb"]
+
+# Full node (not a collator) that also serves the P2P relay over plain HTTP on port 3340.
+[[parachains.collators]]
+name = "relay"
+validator = false
+command = "acurast-node"
+rpc_port = 8084
+args = ["--p2p-relay", "--p2p-relay-dev", "--p2p-relay-http-port", "3340", "-lp2p-relay=debug"]

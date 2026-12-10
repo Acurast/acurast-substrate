@@ -5,6 +5,8 @@ use acurast_common::{
 	extract_attestation, parse_cert, Attestation, AttestationChain, AttestationValidator,
 	AttestationValidity, ManagerIdProvider, ManagerLookup, ProcessorInfoProvider, CU32,
 };
+#[cfg(feature = "runtime-benchmarks")]
+use frame_support::traits::fungible::Mutate;
 use frame_support::{
 	derive_impl,
 	sp_runtime::{
@@ -12,9 +14,7 @@ use frame_support::{
 		BuildStorage, DispatchError, MultiSignature,
 	},
 	traits::{
-		fungible::{Inspect, Mutate},
 		nonfungibles::{Create, InspectEnumerable as NFTInspectEnumerable},
-		tokens::{Fortitude, Precision, Preservation},
 		AsEnsureOriginWithArg, ConstU16, ConstU64,
 	},
 };
@@ -71,7 +71,7 @@ impl frame_system::Config for Test {
 	type BlockHashCount = ConstU64<250>;
 	type Version = ();
 	type AccountData = pallet_balances::AccountData<Balance>;
-	type DbWeight = ();
+	type DbWeight = frame_support::weights::constants::RocksDbWeight;
 	type BlockWeights = ();
 	type BlockLength = ();
 	type SS58Prefix = ConstU16<42>;
@@ -154,7 +154,6 @@ impl Config for Test {
 	type ManagerId = AssetId;
 	type ManagerIdProvider = AcurastManagerIdProvider;
 	type ComputeHooks = ();
-	type ProcessorAssetRecovery = AcurastProcessorAssetRecovery;
 	type MaxPairingUpdates = ConstU32<5>;
 	type MaxProcessorsInSetUpdateInfo = ConstU32<100>;
 	type Counter = u64;
@@ -173,6 +172,7 @@ impl Config for Test {
 	type AttestationHandler = MockAttestationValidator;
 	type OnProcessorUnpaired = Acurast;
 	type UpdateOrigin = EnsureRoot<Self::AccountId>;
+	type PalletId = ProcessorManagerPalletId;
 }
 
 pub struct MockProcessorInfoProvider;
@@ -259,7 +259,9 @@ impl<AccountId: Clone> ManagerLookup for MockManagerProvider<AccountId> {
 #[cfg(feature = "runtime-benchmarks")]
 impl crate::BenchmarkHelper<Test> for () {
 	fn dummy_proof() -> <Test as Config>::Proof {
-		MultiSignature::Sr25519(sp_core::sr25519::Signature::unchecked_from([0u8; 64]))
+		let mut sig = [0u8; 64];
+		sig[63] = 0x80;
+		MultiSignature::Sr25519(sp_core::sr25519::Signature::unchecked_from(sig))
 	}
 
 	fn advertisement() -> <Test as Config>::Advertisement {}
@@ -367,31 +369,6 @@ impl ManagerIdProvider<<Test as frame_system::Config>::AccountId, <Test as Confi
 		Uniques::owner(0, manager_id).ok_or(frame_support::pallet_prelude::DispatchError::Other(
 			"Onwer for provided Manager ID not found",
 		))
-	}
-}
-
-pub struct AcurastProcessorAssetRecovery;
-impl ProcessorAssetRecovery<Test> for AcurastProcessorAssetRecovery {
-	fn recover_assets(
-		processor: &<Test as frame_system::Config>::AccountId,
-		destination_account: &<Test as frame_system::Config>::AccountId,
-	) -> frame_support::pallet_prelude::DispatchResult {
-		let usable_balance = <Balances as Inspect<_>>::reducible_balance(
-			processor,
-			Preservation::Preserve,
-			Fortitude::Polite,
-		);
-		if usable_balance > 0 {
-			let burned = <Balances as Mutate<_>>::burn_from(
-				processor,
-				usable_balance,
-				Preservation::Preserve,
-				Precision::BestEffort,
-				Fortitude::Polite,
-			)?;
-			Balances::mint_into(destination_account, burned)?;
-		}
-		Ok(())
 	}
 }
 

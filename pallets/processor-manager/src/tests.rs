@@ -1,10 +1,15 @@
 use crate::{
-	mock::*, stub::*, BalanceFor, BinaryLocation, Error, Event, OnboardingSettings,
-	ProcessorPairingFor, ProcessorPairingUpdateFor, UpdateInfo,
+	mock::*, stub::*, BalanceFor, BinaryLocation, Error, Event, ManagementEndpoint,
+	OnboardingProvider, OnboardingSettings, ProcessorPairingFor, ProcessorPairingUpdateFor,
+	UpdateInfo,
 };
 use acurast_common::{ListUpdateOperation, ManagerIdProvider, ManagerLookup, Version};
 use frame_support::{
-	assert_err, assert_ok, dispatch::Pays, sp_runtime::traits::BadOrigin, traits::fungible::Inspect,
+	assert_err, assert_ok,
+	dispatch::Pays,
+	sp_runtime::traits::BadOrigin,
+	storage::unhashed,
+	traits::{fungible::Inspect, GetStorageVersion, StorageVersion},
 };
 use hex_literal::hex;
 
@@ -70,6 +75,55 @@ fn test_update_processor_pairings_succeed_1() {
 	});
 }
 
+fn unpair(manager_account: &AccountId, processor_account: &AccountId) {
+	let updates = vec![ProcessorPairingUpdateFor::<Test> {
+		operation: ListUpdateOperation::Remove,
+		item: ProcessorPairingFor::<Test>::new(processor_account.clone()),
+	}];
+	assert_ok!(AcurastProcessorManager::update_processor_pairings(
+		RuntimeOrigin::signed(manager_account.clone()),
+		updates.try_into().unwrap(),
+	));
+}
+
+#[test]
+fn test_pairing_references_processor_account_until_unpaired() {
+	ExtBuilder.build().execute_with(|| {
+		let (manager_account, processor_account) = paired_manager_processor();
+		assert_eq!(1, System::sufficients(&processor_account));
+		System::inc_account_nonce(&processor_account);
+
+		unpair(&manager_account, &processor_account);
+		assert!(!frame_system::Account::<Test>::contains_key(&processor_account));
+	});
+}
+
+#[test]
+fn test_unpair_reaps_account_of_pairing_without_reference() {
+	ExtBuilder.build().execute_with(|| {
+		let (manager_account, processor_account) = paired_manager_processor();
+		frame_system::Account::<Test>::mutate(&processor_account, |account| {
+			account.sufficients = 0;
+			account.nonce = 1;
+		});
+
+		unpair(&manager_account, &processor_account);
+		assert!(!frame_system::Account::<Test>::contains_key(&processor_account));
+	});
+}
+
+#[test]
+fn test_unpair_keeps_account_with_provider() {
+	ExtBuilder.build().execute_with(|| {
+		let (manager_account, processor_account) = paired_manager_processor();
+		System::inc_providers(&processor_account);
+
+		unpair(&manager_account, &processor_account);
+		let account = frame_system::Account::<Test>::get(&processor_account);
+		assert_eq!((1, 0), (account.providers, account.sufficients));
+	});
+}
+
 #[test]
 fn test_update_processor_pairings_with_empty_list_creates_no_manager() {
 	ExtBuilder.build().execute_with(|| {
@@ -110,7 +164,7 @@ fn test_update_processor_pairings_failure_1() {
 }
 
 #[test]
-fn test_recover_funds_succeed_1() {
+fn test_recover_funds_is_deprecated() {
 	ExtBuilder.build().execute_with(|| {
 		let (manager_account, processor_account) = paired_manager_processor();
 		assert_ok!(Balances::transfer_allow_death(
@@ -118,76 +172,16 @@ fn test_recover_funds_succeed_1() {
 			processor_account.clone(),
 			10_000_000
 		));
-		assert_eq!(Balances::balance(&alice_account_id()), 90_000_000);
 
-		assert_ok!(AcurastProcessorManager::recover_funds(
-			RuntimeOrigin::signed(manager_account),
-			processor_account.clone(),
-			alice_account_id(),
-		));
-		assert_eq!(Balances::balance(&alice_account_id()), 99_999_000); // 1_000 of existensial balance remains on the processor
-
-		assert_eq!(
-			events().last().unwrap(),
-			&RuntimeEvent::AcurastProcessorManager(Event::ProcessorFundsRecovered(
-				processor_account,
-				alice_account_id()
-			)),
+		assert_err!(
+			AcurastProcessorManager::recover_funds(
+				RuntimeOrigin::signed(manager_account),
+				processor_account.clone(),
+				alice_account_id(),
+			),
+			Error::<Test>::CallDeprecated
 		);
-	});
-}
-
-#[test]
-fn test_recover_funds_succeed_2() {
-	ExtBuilder.build().execute_with(|| {
-		let (manager_account, processor_account) = paired_manager_processor();
-
-		assert_ok!(AcurastProcessorManager::recover_funds(
-			RuntimeOrigin::signed(manager_account),
-			processor_account.clone(),
-			alice_account_id(),
-		));
-
-		assert_eq!(
-			events().last().unwrap(),
-			&RuntimeEvent::AcurastProcessorManager(Event::ProcessorFundsRecovered(
-				processor_account,
-				alice_account_id()
-			)),
-		);
-	});
-}
-
-#[test]
-fn test_recover_funds_failure_1() {
-	ExtBuilder.build().execute_with(|| {
-		let (manager_account, _) = paired_manager_processor();
-
-		let (_, processor_account) = generate_pair_account();
-
-		let call = AcurastProcessorManager::recover_funds(
-			RuntimeOrigin::signed(manager_account),
-			processor_account.clone(),
-			alice_account_id(),
-		);
-
-		assert_err!(call, Error::<Test>::ProcessorHasNoManager);
-	});
-}
-
-#[test]
-fn test_recover_funds_failure_2() {
-	ExtBuilder.build().execute_with(|| {
-		let (manager_account, _) = paired_manager_processor();
-		let (_, processor_account) = paired_manager_processor();
-
-		let call = AcurastProcessorManager::recover_funds(
-			RuntimeOrigin::signed(manager_account),
-			processor_account.clone(),
-			alice_account_id(),
-		);
-
-		assert_err!(call, Error::<Test>::ProcessorPairedWithAnotherManager);
+		assert_eq!(Balances::balance(&processor_account), 10_000_000);
 	});
 }
 
@@ -422,6 +416,28 @@ fn test_heartbeat_with_version_success() {
 			)))
 			.as_ref()
 		);
+	});
+}
+
+#[test]
+fn test_heartbeat_without_commit_refunds_to_no_commit_weight() {
+	ExtBuilder.build().execute_with(|| {
+		let (_, processor_account) = paired_manager_processor();
+		let origin = RuntimeOrigin::signed(processor_account);
+		let version = Version { platform: 0, build_number: 1 };
+		let x = 2;
+		let no_commit = AcurastProcessorManager::heartbeat_weights(x).no_commit;
+		let version_write = <Test as frame_system::Config>::DbWeight::get().writes(1);
+		let metrics = || vec![(1u8, 1u128, 1u128); x as usize].try_into().unwrap();
+
+		let first =
+			AcurastProcessorManager::heartbeat_with_metrics(origin.clone(), version, metrics())
+				.unwrap();
+		assert_eq!(first.actual_weight, Some(no_commit));
+
+		let repeat =
+			AcurastProcessorManager::heartbeat_with_metrics(origin, version, metrics()).unwrap();
+		assert_eq!(repeat.actual_weight, Some(no_commit - version_write));
 	});
 }
 
@@ -665,12 +681,10 @@ fn set_processor_update_info_failure_4() {
 #[test]
 fn test_update_onboarding_settings() {
 	ExtBuilder.build().execute_with(|| {
-		let settings =
-			OnboardingSettings::<BalanceFor<Test>, <Test as frame_system::Config>::AccountId> {
-				funds: 100_000_000_000u128,
-				max_funds: 1_000_000_000_000u128,
-				funds_account: alice_account_id(),
-			};
+		let settings = OnboardingSettings::<BalanceFor<Test>> {
+			funds: 100_000_000_000u128,
+			max_funds: 1_000_000_000_000u128,
+		};
 
 		assert_ok!(AcurastProcessorManager::update_onboarding_settings(
 			RuntimeOrigin::root(),
@@ -683,6 +697,53 @@ fn test_update_onboarding_settings() {
 			last_events.last(),
 			Some(RuntimeEvent::AcurastProcessorManager(Event::OnboardingSettingsUpdated)).as_ref()
 		);
+	});
+}
+
+#[test]
+fn test_onboarding_funds_account() {
+	ExtBuilder.build().execute_with(|| {
+		let funds_account = AcurastProcessorManager::onboarding_funds_account();
+		let processor = generate_account(1);
+		let manager = generate_account(2);
+		assert_ok!(AcurastProcessorManager::update_onboarding_settings(
+			RuntimeOrigin::root(),
+			Some(OnboardingSettings { funds: 1_000, max_funds: 10_000 })
+		));
+
+		assert_eq!(
+			None,
+			AcurastProcessorManager::can_fund_processor_onboarding(&processor, &manager)
+		);
+
+		assert_ok!(Balances::force_set_balance(
+			RuntimeOrigin::root(),
+			funds_account.clone(),
+			1_000_000
+		));
+		assert_eq!(
+			Some((funds_account, 1_000)),
+			AcurastProcessorManager::can_fund_processor_onboarding(&processor, &manager)
+		);
+	});
+}
+
+#[test]
+fn test_onboarding_settings_migration() {
+	ExtBuilder.build().execute_with(|| {
+		StorageVersion::new(1).put::<AcurastProcessorManager>();
+		unhashed::put(
+			&crate::ProcessorOnboardingSettings::<Test>::hashed_key(),
+			&(1_000u128, 10_000u128, alice_account_id()),
+		);
+
+		crate::migration::on_runtime_upgrade::<Test>();
+
+		assert_eq!(
+			Some(OnboardingSettings { funds: 1_000, max_funds: 10_000 }),
+			AcurastProcessorManager::processor_onboarding_settings()
+		);
+		assert_eq!(StorageVersion::new(2), AcurastProcessorManager::on_chain_storage_version());
 	});
 }
 
@@ -768,5 +829,56 @@ fn test_validate_processor_keeps_pairing_of_revoked_processor() {
 		assert_eq!(None, Acurast::stored_attestation(&processor_account));
 		assert!(AcurastProcessorManager::manager_id_for_processor(&processor_account).is_some());
 		assert!(AcurastProcessorManager::processor_last_seen(&processor_account).is_some());
+	});
+}
+
+#[test]
+fn test_set_management_endpoint_requires_existing_manager() {
+	ExtBuilder.build().execute_with(|| {
+		let stranger = bob_account_id();
+		let endpoint: crate::Endpoint = b"https://endpoint.example".to_vec().try_into().unwrap();
+
+		assert!(AcurastProcessorManager::set_management_endpoint(
+			RuntimeOrigin::signed(stranger.clone()),
+			Some(endpoint.clone())
+		)
+		.is_err());
+		assert_eq!(None, AcurastProcessorManager::last_manager_id());
+		assert!(<Test as crate::Config>::ManagerIdProvider::manager_id_for(&stranger).is_err());
+
+		let (manager_id, _) =
+			AcurastProcessorManager::do_get_or_create_manager_id(&stranger).unwrap();
+		assert_ok!(AcurastProcessorManager::set_management_endpoint(
+			RuntimeOrigin::signed(stranger.clone()),
+			Some(endpoint.clone())
+		));
+		assert_eq!(Some(endpoint), ManagementEndpoint::<Test>::get(manager_id));
+		assert_ok!(AcurastProcessorManager::set_management_endpoint(
+			RuntimeOrigin::signed(stranger),
+			None
+		));
+		assert_eq!(None, ManagementEndpoint::<Test>::get(manager_id));
+	});
+}
+
+#[test]
+fn test_onboard_fee_payer() {
+	use crate::OnboardingProvider;
+
+	ExtBuilder.build().execute_with(|| {
+		let (manager_account, processor_account) = paired_manager_processor();
+		let (_, new_manager) = generate_pair_account();
+		let onboard: RuntimeCall = crate::Call::onboard {
+			pairing: ProcessorPairingFor::<Test>::new(new_manager.clone()),
+			multi: false,
+			attestation_chain: attestation_chain(),
+		}
+		.into();
+		let heartbeat: RuntimeCall = crate::Call::heartbeat {}.into();
+		let fee_payer = <AcurastProcessorManager as OnboardingProvider<Test>>::fee_payer;
+
+		assert_eq!(fee_payer(&processor_account, &onboard), processor_account);
+		assert_eq!(fee_payer(&processor_account, &heartbeat), manager_account);
+		assert_eq!(fee_payer(&processor_account_id(), &onboard), new_manager);
 	});
 }

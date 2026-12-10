@@ -36,7 +36,9 @@ pallet-acurast-hyperdrive-token = { workspace = true }
 pallet-acurast-rewards-treasury = { workspace = true }
 pallet-acurast-candidate-preselection = { workspace = true }
 pallet-acurast-token-claim = { workspace = true }
+pallet-acurast-p2p = { workspace = true }
 pallet-acurast-token-conversion = { workspace = true }
+pallet-acurast-domains = { workspace = true }
 
 acurast-runtime-common = { workspace = true }
 
@@ -162,7 +164,9 @@ std = [
 	"pallet-acurast-hyperdrive-token/std",
 	"pallet-acurast-candidate-preselection/std",
 	"pallet-acurast-token-claim/std",
+	"pallet-acurast-p2p/std",
 	"pallet-acurast-token-conversion/std",
+	"pallet-acurast-domains/std",
 	"acurast-runtime-common/std",
 	"polkadot-runtime-common/std",
 	"sp-arithmetic/std",
@@ -204,7 +208,9 @@ runtime-benchmarks = [
 	"pallet-acurast-hyperdrive-token/runtime-benchmarks",
 	"pallet-acurast-candidate-preselection/runtime-benchmarks",
 	"pallet-acurast-token-claim/runtime-benchmarks",
+	"pallet-acurast-p2p/runtime-benchmarks",
 	"pallet-acurast-token-conversion/runtime-benchmarks",
+	"pallet-acurast-domains/runtime-benchmarks",
 	"pallet-vesting/runtime-benchmarks",
 	"pallet-treasury/runtime-benchmarks",
 	"pallet-timestamp/runtime-benchmarks",

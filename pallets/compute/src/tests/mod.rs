@@ -2439,6 +2439,61 @@ fn test_create_pools_name_conflict() {
 }
 
 #[test]
+fn test_repeated_commit_in_epoch_writes_nothing() {
+	ExtBuilder.build().execute_with(|| {
+		assert_ok!(Compute::enable_inflation(RuntimeOrigin::root()));
+		setup_balances();
+		assert_ok!(Compute::create_pool(
+			RuntimeOrigin::root(),
+			*b"cpu-ops-per-second______",
+			Perquintill::from_percent(25),
+			bounded_vec![],
+		));
+		let manager =
+			<Test as Config>::ManagerProviderForEligibleProcessor::lookup(&alice_account_id())
+				.unwrap();
+		let metrics = [(1u8, 1000u128, 1u128)];
+
+		roll_to_block(302 + 39);
+		assert!(Compute::commit(&alice_account_id(), &manager, &metrics).storage_written);
+		assert!(!Compute::commit(&alice_account_id(), &manager, &metrics).storage_written);
+		assert!(!Compute::commit(&alice_account_id(), &manager, &[]).storage_written);
+	});
+}
+
+#[test]
+fn test_empty_commit_does_not_reuse_metrics_after_commit_in_epoch() {
+	ExtBuilder.build().execute_with(|| {
+		assert_ok!(Compute::enable_inflation(RuntimeOrigin::root()));
+		setup_balances();
+		for name in [*b"cpu-ops-per-second______", *b"mem-read-bytes-per-sec__"] {
+			assert_ok!(Compute::create_pool(
+				RuntimeOrigin::root(),
+				name,
+				Perquintill::from_percent(25),
+				bounded_vec![],
+			));
+		}
+		let manager =
+			<Test as Config>::ManagerProviderForEligibleProcessor::lookup(&alice_account_id())
+				.unwrap();
+
+		roll_to_block(302 + 39);
+		Compute::commit(
+			&alice_account_id(),
+			&manager,
+			&[(1u8, 1000u128, 1u128), (2u8, 1000u128, 1u128)],
+		);
+		let previous_epoch = Compute::current_cycle().epoch;
+
+		roll_to_block(302 + 39 + 100);
+		Compute::commit(&alice_account_id(), &manager, &[(1u8, 1000u128, 1u128)]);
+		assert!(!Compute::commit(&alice_account_id(), &manager, &[]).storage_written);
+		assert_eq!(Compute::metrics(alice_account_id(), 2).unwrap().epoch, previous_epoch);
+	});
+}
+
+#[test]
 fn test_single_processor_commit() {
 	ExtBuilder.build().execute_with(|| {
 		assert_ok!(Compute::enable_inflation(RuntimeOrigin::root()));
@@ -2457,7 +2512,7 @@ fn test_single_processor_commit() {
 			<Test as Config>::ManagerProviderForEligibleProcessor::lookup(&alice_account_id())
 				.unwrap();
 		assert_eq!(
-			Compute::commit(&alice_account_id(), &manager, &[(1u8, 1000u128, 1u128)]).0,
+			Compute::commit(&alice_account_id(), &manager, &[(1u8, 1000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 		// With roll_to_block calling on_initialize for each block 1-10, epoch_offset changes
@@ -2475,7 +2530,7 @@ fn test_single_processor_commit() {
 
 		roll_to_block(302 + 39);
 		assert_eq!(
-			Compute::commit(&alice_account_id(), &manager, &[(1u8, 1000u128, 1u128)]).0,
+			Compute::commit(&alice_account_id(), &manager, &[(1u8, 1000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 		assert_eq!(
@@ -2496,7 +2551,7 @@ fn test_single_processor_commit() {
 		);
 
 		assert_eq!(
-			Compute::commit(&alice_account_id(), &manager, &[(1u8, 1000u128, 1u128)]).0,
+			Compute::commit(&alice_account_id(), &manager, &[(1u8, 1000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 		assert_eq!(
@@ -2517,7 +2572,7 @@ fn test_single_processor_commit() {
 
 		roll_to_block(302 + 130);
 		assert_eq!(
-			Compute::commit(&alice_account_id(), &manager, &[(1u8, 1000u128, 1u128)]).0,
+			Compute::commit(&alice_account_id(), &manager, &[(1u8, 1000u128, 1u128)]).reward,
 			642123287671232
 		);
 		assert_eq!(
@@ -2539,7 +2594,7 @@ fn test_single_processor_commit() {
 		// commit different value in same epoch (does not change existing values for same epoch since first value is kept)
 		roll_to_block(302 + 170);
 		assert_eq!(
-			Compute::commit(&alice_account_id(), &manager, &[(1u8, 2000u128, 1u128)]).0,
+			Compute::commit(&alice_account_id(), &manager, &[(1u8, 2000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 		assert_eq!(
@@ -2565,7 +2620,7 @@ fn test_single_processor_commit() {
 		// claim for epoch 1 and commit for epoch 2
 		roll_to_block(302 + 230);
 		assert_eq!(
-			Compute::commit(&alice_account_id(), &manager, &[(1u8, 1000u128, 1u128)]).0,
+			Compute::commit(&alice_account_id(), &manager, &[(1u8, 1000u128, 1u128)]).reward,
 			642123287671232
 		);
 		assert_eq!(
@@ -2645,7 +2700,7 @@ fn commit_alice_bob() {
 		assert_eq!(Compute::current_cycle(), Cycle { epoch: 0, epoch_start: 2 });
 		assert_eq!(Compute::metrics(alice_account_id(), 1), None);
 		assert_eq!(
-			Compute::commit(&alice_account_id(), &alice_manager, &[(1u8, 1000u128, 1u128)]).0,
+			Compute::commit(&alice_account_id(), &alice_manager, &[(1u8, 1000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 		assert_eq!(
@@ -2660,7 +2715,7 @@ fn commit_alice_bob() {
 		roll_to_block(20);
 		assert_eq!(Compute::metrics(bob_account_id(), 1), None);
 		assert_eq!(
-			Compute::commit(&bob_account_id(), &bob_manager, &[(1u8, 1000u128, 1u128)]).0,
+			Compute::commit(&bob_account_id(), &bob_manager, &[(1u8, 1000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 		assert_eq!(
@@ -2682,7 +2737,7 @@ fn commit_alice_bob() {
 				&alice_manager,
 				&[(1u8, 1000u128, 1u128), (2u8, 2000u128, 1u128)]
 			)
-			.0,
+			.reward,
 			Zero::zero()
 		);
 		assert_eq!(
@@ -2709,7 +2764,7 @@ fn commit_alice_bob() {
 	// Bob commits values for epoch 1 (where he is active) for only pool 2
 	{
 		assert_eq!(
-			Compute::commit(&bob_account_id(), &bob_manager, &[(2u8, 6000u128, 1u128)]).0,
+			Compute::commit(&bob_account_id(), &bob_manager, &[(2u8, 6000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 		assert_eq!(
@@ -2779,7 +2834,7 @@ fn commit(with_charlie: bool, modify_reward: bool) {
 				&charlie_manager,
 				&[(1u8, 1234u128, 10u128), (2u8, 1234u128, 10u128), (3u8, 1234u128, 10u128)]
 			)
-			.0,
+			.reward,
 			Zero::zero()
 		);
 		assert_eq!(
@@ -2802,7 +2857,7 @@ fn commit(with_charlie: bool, modify_reward: bool) {
 				&charlie_manager,
 				&[(1u8, 1234u128, 10u128), (2u8, 1234u128, 10u128), (3u8, 1234u128, 10u128)]
 			)
-			.0,
+			.reward,
 			Zero::zero()
 		);
 		assert_eq!(
@@ -2825,7 +2880,7 @@ fn commit(with_charlie: bool, modify_reward: bool) {
 				&alice_manager,
 				&[(1u8, 1000u128, 1u128), (2u8, 2000u128, 1u128)]
 			)
-			.0,
+			.reward,
 			1926369863013698,
 		);
 		assert_eq!(
@@ -2857,7 +2912,7 @@ fn commit(with_charlie: bool, modify_reward: bool) {
 				&bob_manager,
 				&[(1u8, 1000u128, 1u128), (2u8, 2000u128, 1u128)]
 			)
-			.0,
+			.reward,
 			0, // already claimed by Alice above
 		);
 		assert_eq!(
@@ -3315,7 +3370,7 @@ fn test_commit_compute_with_slash() {
 		roll_to_block(10);
 		assert_eq!(Compute::current_cycle(), Cycle { epoch: 0, epoch_start: 2 });
 		assert_eq!(
-			Compute::commit(&charlie, &charlie_manager, &[(2u8, 1000u128, 1u128)]).0,
+			Compute::commit(&charlie, &charlie_manager, &[(2u8, 1000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 
@@ -3325,7 +3380,7 @@ fn test_commit_compute_with_slash() {
 
 		// Charlie commits 4000 units for pool 2 as an active processor
 		assert_eq!(
-			Compute::commit(&charlie, &charlie_manager, &[(2u8, 4000u128, 1u128)]).0,
+			Compute::commit(&charlie, &charlie_manager, &[(2u8, 4000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 
@@ -4034,7 +4089,7 @@ fn test_delegate_undelegate_after_slash() {
 		roll_to_block(10);
 		assert_eq!(Compute::current_cycle(), Cycle { epoch: 0, epoch_start: 2 });
 		assert_eq!(
-			Compute::commit(&committer, &committer_manager, &[(2u8, 1000u128, 1u128)]).0,
+			Compute::commit(&committer, &committer_manager, &[(2u8, 1000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 
@@ -4044,7 +4099,7 @@ fn test_delegate_undelegate_after_slash() {
 
 		// Charlie commits 4000 units for pool 2 as an active processor
 		assert_eq!(
-			Compute::commit(&committer, &committer_manager, &[(2u8, 4000u128, 1u128)]).0,
+			Compute::commit(&committer, &committer_manager, &[(2u8, 4000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 
@@ -4174,7 +4229,7 @@ fn test_kick_out_stale_delegation_after_slash_and_commitment_ended() {
 		roll_to_block(10);
 		assert_eq!(Compute::current_cycle(), Cycle { epoch: 0, epoch_start: 2 });
 		assert_eq!(
-			Compute::commit(&committer, &committer_manager, &[(2u8, 1000u128, 1u128)]).0,
+			Compute::commit(&committer, &committer_manager, &[(2u8, 1000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 
@@ -4184,7 +4239,7 @@ fn test_kick_out_stale_delegation_after_slash_and_commitment_ended() {
 
 		// Charlie commits 4000 units for pool 2 as an active processor
 		assert_eq!(
-			Compute::commit(&committer, &committer_manager, &[(2u8, 4000u128, 1u128)]).0,
+			Compute::commit(&committer, &committer_manager, &[(2u8, 4000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 
@@ -5276,7 +5331,7 @@ fn test_slash_committer_with_hold_and_near_max_stake() {
 		roll_to_block(10);
 		assert_eq!(Compute::current_cycle(), Cycle { epoch: 0, epoch_start: 2 });
 		assert_eq!(
-			Compute::commit(&charlie, &charlie_manager, &[(2u8, 1000u128, 1u128)]).0,
+			Compute::commit(&charlie, &charlie_manager, &[(2u8, 1000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 
@@ -5286,7 +5341,7 @@ fn test_slash_committer_with_hold_and_near_max_stake() {
 
 		// Charlie commits 4000 units for pool 2 as an active processor
 		assert_eq!(
-			Compute::commit(&charlie, &charlie_manager, &[(2u8, 4000u128, 1u128)]).0,
+			Compute::commit(&charlie, &charlie_manager, &[(2u8, 4000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 
@@ -5863,11 +5918,11 @@ fn test_unpair_clears_metrics() {
 				&alice_manager,
 				&[(1u8, 1000u128, 1u128), (2u8, 1000u128, 1u128)]
 			)
-			.0,
+			.reward,
 			Zero::zero()
 		);
 		assert_eq!(
-			Compute::commit(&bob_account_id(), &bob_manager, &[(1u8, 1000u128, 1u128)]).0,
+			Compute::commit(&bob_account_id(), &bob_manager, &[(1u8, 1000u128, 1u128)]).reward,
 			Zero::zero()
 		);
 
@@ -5988,5 +6043,101 @@ fn test_stake_more_cooldown_only_increase_checks_overstake() {
 			),
 			Error::<Test, ()>::MaxStakeMetricRatioExceeded
 		);
+	});
+}
+
+#[test]
+fn test_score_continues_after_zero_measured_metric() {
+	ExtBuilder.build().execute_with(|| {
+		let commitment_id = 0;
+		for pool_id in [1, 2] {
+			crate::ComputeCommitments::<Test, ()>::insert(
+				commitment_id,
+				pool_id,
+				FixedU128::from_u32(1),
+			);
+			crate::StakeBasedRewards::<Test, ()>::insert(
+				pool_id,
+				SlidingBuffer::new_with(
+					2,
+					RewardBudget::new(0, U256::from(PER_TOKEN_DECIMALS) * 100),
+				),
+			);
+		}
+		let commitment = CommitmentFor::<Test, ()> {
+			stake: None,
+			commission: Perbill::zero(),
+			delegations_total_amount: 0,
+			delegations_total_rewardable_amount: 0,
+			weights: crate::MemoryBuffer::new_with(
+				1,
+				CommitmentWeights { self_reward_weight: U256::from(1000), ..Default::default() },
+			),
+			pool_rewards: crate::MemoryBuffer::new_with(0, Default::default()),
+			last_scoring_epoch: 0,
+			last_slashing_epoch: 0,
+		};
+
+		assert_ok!(Compute::score(
+			1,
+			2,
+			commitment_id,
+			&commitment,
+			&[
+				(1, (FixedU128::zero(), FixedU128::zero())),
+				(2, (FixedU128::from_u32(1), FixedU128::from_u32(1)))
+			],
+		));
+		assert_eq!(Compute::scores(commitment_id, 2).get(2), (U256::from(100), U256::from(100)));
+	});
+}
+
+#[test]
+fn test_slash_reward_split() {
+	ExtBuilder.build().execute_with(|| {
+		assert_ok!(Compute::enable_inflation(RuntimeOrigin::root()));
+		setup_balances();
+		create_pools();
+		let charlie = charlie_account_id();
+		offer_accept_backing(charlie.clone());
+		let manager =
+			<Test as Config>::ManagerProviderForEligibleProcessor::lookup(&charlie).unwrap();
+		roll_to_block(10);
+		Compute::commit(&charlie, &manager, &[(2u8, 1000u128, 1u128)]);
+		roll_to_block(150);
+		Compute::commit(&charlie, &manager, &[(2u8, 4000u128, 1u128)]);
+		roll_to_block(202);
+		assert_ok!(Compute::commit_compute(
+			RuntimeOrigin::signed(charlie.clone()),
+			10 * UNIT,
+			36,
+			bounded_vec![ComputeCommitment { pool_id: 2, metric: FixedU128::from_u32(3200) }],
+			Perbill::from_percent(10),
+			true,
+		));
+		let commitment_id =
+			<Test as Config>::CommitmentIdProvider::commitment_id_for(&charlie).unwrap();
+		assert_ok!(Compute::delegate(
+			RuntimeOrigin::signed(bob_account_id()),
+			charlie.clone(),
+			89 * UNIT,
+			36,
+			false,
+		));
+		roll_to_block(302);
+		Compute::commit(&charlie, &manager, &[(2u8, 1600u128, 1u128)]);
+		roll_to_block(402);
+
+		let balance_before =
+			<Balances as frame_support::traits::Currency<_>>::total_balance(&charlie);
+		let stake_before = Compute::commitments(commitment_id).unwrap().stake.unwrap().amount;
+		assert_ok!(Compute::slash(RuntimeOrigin::signed(charlie.clone()), charlie.clone()));
+		let stake_after = Compute::commitments(commitment_id).unwrap().stake.unwrap().amount;
+		let slashed = stake_before - stake_after;
+		let lost = balance_before
+			- <Balances as frame_support::traits::Currency<_>>::total_balance(&charlie);
+
+		assert!(slashed > 0);
+		assert!(lost >= slashed / 2, "slashed {slashed}, balance change {lost}");
 	});
 }

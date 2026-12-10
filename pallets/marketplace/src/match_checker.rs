@@ -3,7 +3,7 @@ use frame_support::{
 	ensure,
 	pallet_prelude::*,
 	sp_runtime::{
-		traits::{CheckedAdd, CheckedDiv, CheckedMul, Saturating, Zero},
+		traits::{CheckedAdd, CheckedDiv, CheckedMul, SaturatedConversion, Saturating, Zero},
 		DispatchError, FixedPointNumber, Permill,
 	},
 	traits::UnixTime,
@@ -501,7 +501,7 @@ impl<T: Config> Pallet<T> {
 				.ok_or(Error::<T>::CalculationOverflow)?;
 
 			ensure!(
-				reputation >= Permill::from_parts(min_reputation as u32),
+				reputation >= Permill::from_parts(min_reputation.saturated_into()),
 				Error::<T>::InsufficientReputationInMatch
 			);
 		}
@@ -796,7 +796,7 @@ impl<T: Config> Pallet<T> {
 							)
 							.is_err();
 							if is_stale {
-								Self::do_update_reputation(processor, assignment, 1)?;
+								Self::do_update_reputation(processor, assignment, 0, 1)?;
 								*value = Some(execution_index);
 							}
 						},

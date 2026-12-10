@@ -1,28 +1,107 @@
 use acurast_common::{
-	AttestationValidator, IsFundableCall, ManagerIdProvider, ManagerLookup, OnProcessorInvalidated,
-	OnProcessorUnpaired, ProcessorVersionProvider, Version,
+	AttestationValidator, ComputeHooks, IsFundableCall, ManagerIdProvider, ManagerLookup,
+	MetricInput, OnProcessorInvalidated, OnProcessorUnpaired, ProcessorVersionProvider, Version,
 };
 use frame_support::{
-	pallet_prelude::{DispatchResult, Zero},
+	pallet_prelude::{DispatchResult, Weight, Zero},
 	sp_runtime::{
-		traits::{CheckedAdd, IdentifyAccount, Saturating, Verify},
+		traits::{AccountIdConversion, CheckedAdd, IdentifyAccount, Saturating, Verify},
 		DispatchError,
 	},
 	traits::{
 		fungible::{Inspect, InspectHold, MutateHold},
 		tokens::{Fortitude, Precision, Preservation, WithdrawConsequence},
-		Currency, ExistenceRequirement, IsSubType, IsType,
+		Currency, ExistenceRequirement, Get, IsSubType, IsType, UnixTime,
 	},
 };
 
 use crate::{
-	BalanceFor, Call, Config, Error, HoldReason, LastManagerId, ManagedProcessors,
+	BalanceFor, Call, Config, Error, Event, HoldReason, LastManagerId, ManagedProcessors,
 	OnboardingProvider, Pallet, ProcessorHeartbeat, ProcessorMigrationData, ProcessorPairingFor,
 	ProcessorRewardDistributionWindow, ProcessorToManagerIdIndex, ProcessorUpdateInfo,
-	ProcessorVersion,
+	ProcessorVersion, WeightInfo,
 };
 
+/// Weights of a heartbeat call per commit outcome, each measured with a changed version.
+pub(crate) struct HeartbeatWeights {
+	pub full: Weight,
+	pub claim: Weight,
+	pub no_claim: Weight,
+	pub no_commit: Weight,
+}
+
 impl<T: Config> Pallet<T> {
+	/// Account that funds processor onboarding.
+	pub fn onboarding_funds_account() -> T::AccountId {
+		T::PalletId::get().into_account_truncating()
+	}
+
+	/// Records a heartbeat, commits compute for an eligible processor and returns the weight to charge.
+	pub(crate) fn do_heartbeat(
+		processor: &T::AccountId,
+		version: Version,
+		metrics: &[MetricInput],
+	) -> Weight
+	where
+		BalanceFor<T>: IsType<u128>,
+	{
+		<ProcessorHeartbeat<T>>::insert(processor, T::UnixTime::now().as_millis());
+		let version_changed = <ProcessorVersion<T>>::get(processor) != Some(version);
+		if version_changed {
+			<ProcessorVersion<T>>::insert(processor, version);
+		}
+		Self::deposit_event(Event::<T>::ProcessorHeartbeatWithVersion(processor.clone(), version));
+
+		let weights = Self::heartbeat_weights(metrics.len() as u32);
+		let weight = match T::ManagerProviderForEligibleProcessor::lookup(processor) {
+			None => weights.no_commit,
+			Some(manager) => {
+				let info = T::ComputeHooks::commit(processor, &manager, metrics);
+				if info.staked_compute_reward_claimed {
+					weights.full
+				} else if info.metrics_reward_claimed {
+					weights.claim
+				} else if info.storage_written {
+					weights.no_claim
+				} else {
+					weights.no_commit
+				}
+			},
+		};
+		if version_changed {
+			weight
+		} else {
+			weight.saturating_sub(T::DbWeight::get().writes(1))
+		}
+	}
+
+	/// Weights of a heartbeat sending `x` metrics; with none it reuses stored metrics like
+	/// `heartbeat_with_version`.
+	pub(crate) fn heartbeat_weights(x: u32) -> HeartbeatWeights {
+		let (full, claim, no_claim, no_commit) = if x == 0 {
+			(
+				T::WeightInfo::heartbeat_with_version(),
+				T::WeightInfo::heartbeat_with_version_metrics_claim(),
+				T::WeightInfo::heartbeat_with_version_no_claim(),
+				T::WeightInfo::heartbeat_with_version_no_commit(),
+			)
+		} else {
+			(
+				T::WeightInfo::heartbeat_with_metrics(x),
+				T::WeightInfo::heartbeat_with_metrics_claim(x),
+				T::WeightInfo::heartbeat_with_metrics_no_claim(x),
+				T::WeightInfo::heartbeat_with_metrics_no_commit(x),
+			)
+		};
+		// a refund above the declared weight is dropped by `calc_actual_weight`
+		HeartbeatWeights {
+			full,
+			claim: claim.min(full),
+			no_claim: no_claim.min(full),
+			no_commit: no_commit.min(full),
+		}
+	}
+
 	/// Returns the manager id for the given manager account. If a manager id does not exist it is first created.
 	pub fn do_get_or_create_manager_id(
 		manager: &T::AccountId,
@@ -56,6 +135,8 @@ impl<T: Config> Pallet<T> {
 		}
 		<ManagedProcessors<T>>::insert(manager_id, processor_account, ());
 		<ProcessorToManagerIdIndex<T>>::insert(processor_account, manager_id);
+		// keeps the processor's nonce row referenced while its manager pays the fees
+		frame_system::Pallet::<T>::inc_sufficients(processor_account);
 
 		Ok(())
 	}
@@ -72,6 +153,11 @@ impl<T: Config> Pallet<T> {
 		<ProcessorVersion<T>>::remove(processor_account);
 		<ProcessorHeartbeat<T>>::remove(processor_account);
 		<ProcessorUpdateInfo<T>>::remove(processor_account);
+		// shortcut: assumes no other pallet holds sufficients on processors, track the reference per pairing if one does
+		if frame_system::Pallet::<T>::sufficients(processor_account) == 0 {
+			frame_system::Pallet::<T>::inc_sufficients(processor_account);
+		}
+		frame_system::Pallet::<T>::dec_sufficients(processor_account);
 		<T as Config>::OnProcessorUnpaired::processor_unpaired(processor_account, manager);
 		Ok(())
 	}
@@ -248,11 +334,12 @@ where
 
 		let amount = settings.funds.min(settings.max_funds.saturating_sub(manager_hold_balance));
 
-		let consequences = T::Currency::can_withdraw(&settings.funds_account, amount);
+		let funds_account = Self::onboarding_funds_account();
+		let consequences = T::Currency::can_withdraw(&funds_account, amount);
 		if !matches!(consequences, WithdrawConsequence::Success) {
 			return None;
 		}
-		Some((settings.funds_account, amount))
+		Some((funds_account, amount))
 	}
 
 	fn fund(
@@ -275,13 +362,18 @@ where
 		(available >= fee, missing)
 	}
 
-	fn release_fee_funds(account: &T::AccountId, fee: BalanceFor<T>) {
-		_ = T::Currency::release(
-			&HoldReason::Onboarding.into(),
+	fn release_fee_funds(account: &T::AccountId, fee: BalanceFor<T>) -> BalanceFor<T> {
+		T::Currency::release(&HoldReason::Onboarding.into(), account, fee, Precision::BestEffort)
+			.unwrap_or_else(|_| Zero::zero())
+	}
+
+	fn hold_fee_funds(account: &T::AccountId, amount: BalanceFor<T>) {
+		let amount = amount.min(T::Currency::reducible_balance(
 			account,
-			fee,
-			Precision::BestEffort,
-		);
+			Preservation::Protect,
+			Fortitude::Polite,
+		));
+		_ = T::Currency::hold(&HoldReason::Onboarding.into(), account, amount);
 	}
 
 	fn pairing_for_call(
@@ -304,15 +396,14 @@ where
 	}
 
 	fn fee_payer(account: &T::AccountId, call: &T::RuntimeCall) -> T::AccountId {
-		let mut manager = Self::lookup(account).map(|(account_id, _)| account_id);
-
-		if manager.is_none() {
-			if let Some((pairing, _, _)) = Self::pairing_for_call(call) {
-				manager = Some(pairing.account.clone());
-			}
+		let manager = Self::lookup(account).map(|(account_id, _)| account_id);
+		match (manager, Self::pairing_for_call(call)) {
+			(None, Some((pairing, _, _))) => pairing.account.clone(),
+			// `onboard` always fails for an already paired processor
+			(Some(_), Some(_)) => account.clone(),
+			(Some(manager), None) => manager,
+			(None, None) => account.clone(),
 		}
-
-		manager.unwrap_or(account.clone())
 	}
 }
 

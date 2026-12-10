@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "acurast-common"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "asn1",
  "base58",
@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "acurast-kusama-runtime"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-p256-crypto",
  "acurast-runtime-common",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "acurast-mainnet-runtime"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-p256-crypto",
  "acurast-runtime-common",
@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "acurast-node"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-kusama-runtime",
  "acurast-mainnet-runtime",
@@ -248,6 +248,7 @@ dependencies = [
  "cumulus-relay-chain-rpc-interface",
  "frame-benchmarking",
  "frame-benchmarking-cli",
+ "frame-system",
  "futures",
  "hex",
  "iroh-base",
@@ -257,6 +258,7 @@ dependencies = [
  "log",
  "noq",
  "pallet-acurast",
+ "pallet-acurast-domains",
  "pallet-acurast-marketplace",
  "pallet-acurast-p2p",
  "pallet-transaction-payment-rpc",
@@ -311,7 +313,7 @@ dependencies = [
 
 [[package]]
 name = "acurast-p256-crypto"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "base64 0.21.7",
  "hex",
@@ -381,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "acurast-rococo-runtime"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-p256-crypto",
  "acurast-runtime-common",
@@ -472,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "acurast-runtime-common"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-p256-crypto",
  "cumulus-pallet-aura-ext",
@@ -9372,7 +9374,7 @@ dependencies = [
 
 [[package]]
 name = "pallet-acurast"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-common",
  "base64 0.13.1",
@@ -9395,7 +9397,7 @@ dependencies = [
 
 [[package]]
 name = "pallet-acurast-candidate-preselection"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-common",
  "base64 0.13.1",
@@ -9422,7 +9424,7 @@ dependencies = [
 
 [[package]]
 name = "pallet-acurast-compute"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-common",
  "frame-benchmarking",
@@ -9450,7 +9452,7 @@ dependencies = [
 
 [[package]]
 name = "pallet-acurast-domains"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-common",
  "frame-benchmarking",
@@ -9459,6 +9461,7 @@ dependencies = [
  "pallet-balances",
  "parity-scale-codec",
  "scale-info",
+ "sp-api",
  "sp-core",
  "sp-io",
  "sp-runtime",
@@ -9467,7 +9470,7 @@ dependencies = [
 
 [[package]]
 name = "pallet-acurast-hyperdrive-ibc"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-p256-crypto",
  "alloy-sol-types",
@@ -9500,7 +9503,7 @@ dependencies = [
 
 [[package]]
 name = "pallet-acurast-hyperdrive-token"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "alloy-sol-types",
  "cumulus-primitives-core",
@@ -9532,7 +9535,7 @@ dependencies = [
 
 [[package]]
 name = "pallet-acurast-marketplace"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-common",
  "acurast-reputation",
@@ -9569,7 +9572,7 @@ dependencies = [
 
 [[package]]
 name = "pallet-acurast-p2p"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-common",
  "acurast-p256-crypto",
@@ -9590,7 +9593,7 @@ dependencies = [
 
 [[package]]
 name = "pallet-acurast-processor-manager"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-common",
  "frame-benchmarking",
@@ -9611,7 +9614,7 @@ dependencies = [
 
 [[package]]
 name = "pallet-acurast-rewards-treasury"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-common",
  "frame-benchmarking",
@@ -9634,7 +9637,7 @@ dependencies = [
 
 [[package]]
 name = "pallet-acurast-token-claim"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "cfg-if",
  "derive_more 0.99.20",
@@ -9658,7 +9661,7 @@ dependencies = [
 
 [[package]]
 name = "pallet-acurast-token-conversion"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "acurast-common",
  "cfg-if",
@@ -18723,12 +18726,13 @@ dependencies = [
 
 [[package]]
 name = "tunnel-common"
-version = "0.1.0"
-source = "git+https://github.com/Acurast/acurast-tools?tag=0.1.8#2f860051614ed02440912555a9bc474254d65f93"
+version = "0.1.9"
+source = "git+https://github.com/Acurast/acurast-tools?tag=0.1.9#3e5006f1a168157b6f633e63f2c55c667ad38ac1"
 dependencies = [
  "anyhow",
  "bytes",
  "h2 0.4.15",
+ "hex",
  "instant-acme",
  "rcgen 0.14.8",
  "rustls",
@@ -18739,8 +18743,8 @@ dependencies = [
 
 [[package]]
 name = "tunnel-server"
-version = "0.1.0"
-source = "git+https://github.com/Acurast/acurast-tools?tag=0.1.8#2f860051614ed02440912555a9bc474254d65f93"
+version = "0.1.9"
+source = "git+https://github.com/Acurast/acurast-tools?tag=0.1.9#3e5006f1a168157b6f633e63f2c55c667ad38ac1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -22,5 +22,8 @@ sp_api::decl_runtime_apis! {
 		/// Endpoints of the processors that jobs were assigned to in this block, each with the
 		/// SCALE-encoded ids of those jobs, for the relay nodes to notify them.
 		fn assignment_notices() -> Vec<(EndpointId, Vec<Vec<u8>>)>;
+		/// Endpoints the events of this block removed, or may have: their registration ended, or
+		/// their relay entry was set or removed. The relay nodes disconnect those no longer known.
+		fn removed_endpoints() -> Vec<EndpointId>;
 	}
 }

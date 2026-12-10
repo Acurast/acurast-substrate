@@ -8,6 +8,10 @@ pub type BalanceOf<T> =
 /// Maximum length of a relay URL in bytes.
 pub const MAX_RELAY_URL_LEN: u32 = acurast_p2p_proto::MAX_RELAY_URL_LEN as u32;
 
+/// Hashed with the runtime's hasher, the topic of the events that remove endpoints in
+/// `System::EventTopics`.
+pub const REMOVAL_TOPIC: &[u8] = b"acurast:p2p:endpoint-removal";
+
 /// Relay URL, `https://host[:port]`, ASCII.
 pub type RelayUrl = BoundedVec<u8, ConstU32<MAX_RELAY_URL_LEN>>;
 

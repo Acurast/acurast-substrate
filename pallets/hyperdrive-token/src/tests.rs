@@ -590,3 +590,41 @@ fn test_clean_incoming_without_work_pays_fee() {
 		assert_eq!(post.pays_fee, frame_support::dispatch::Pays::Yes);
 	});
 }
+
+#[test]
+fn test_vault_balance_is_inactive() {
+	use frame_support::traits::{Get, GetStorageVersion, Hooks, StorageVersion};
+
+	let initial_balance = 1000 * UNIT;
+	let amount = UNIT;
+	let fee = UNIT / 10;
+
+	new_test_ext().execute_with(|| {
+		// vault balance existing before the upgrade gets deactivated by the migration
+		let _ = Balances::force_set_balance(
+			RuntimeOrigin::root(),
+			HyperdriveTokenSolanaVault::get(),
+			initial_balance,
+		);
+		StorageVersion::new(0).put::<AcurastHyperdriveToken>();
+		AcurastHyperdriveToken::on_runtime_upgrade();
+		assert_eq!(AcurastHyperdriveToken::on_chain_storage_version(), 1);
+		assert_eq!(Balances::inactive_issuance(), initial_balance);
+
+		// outgoing transfers lock into the vault, the fee vault stays active
+		let nonces = setup_outgoing_transfers(initial_balance, amount, fee, 2);
+		assert_eq!(Balances::inactive_issuance(), 2 * initial_balance + 2 * amount);
+
+		// refunds release from the vault
+		assert_ok!(AcurastHyperdriveToken::refund_transfers(
+			RuntimeOrigin::root(),
+			ProxyChain::Ethereum,
+			vec![nonces[0]].try_into().unwrap(),
+		));
+		assert_eq!(Balances::inactive_issuance(), 2 * initial_balance + amount);
+
+		// the migration runs only once
+		AcurastHyperdriveToken::on_runtime_upgrade();
+		assert_eq!(Balances::inactive_issuance(), 2 * initial_balance + amount);
+	});
+}

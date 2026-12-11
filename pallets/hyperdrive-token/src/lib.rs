@@ -31,7 +31,7 @@ pub mod pallet {
 		storage::with_storage_layer,
 		traits::{
 			tokens::{
-				fungible::{Inspect, Mutate},
+				fungible::{Inspect, Mutate, Unbalanced},
 				Preservation,
 			},
 			EnsureOrigin, Get,
@@ -40,7 +40,7 @@ pub mod pallet {
 	};
 	use frame_system::pallet_prelude::*;
 	use sp_core::crypto::AccountId32;
-	use sp_runtime::traits::{Hash, Zero};
+	use sp_runtime::traits::{Hash, Saturating, Zero};
 	use sp_std::prelude::*;
 
 	use pallet_acurast::{
@@ -57,9 +57,25 @@ pub mod pallet {
 	/// Maximum number of transfers refundable in a single [`Pallet::refund_transfers`] call.
 	pub const MAX_REFUND_TRANSFERS: u32 = 100;
 
+	/// Storage version that starts tracking [`DeactivatedVaultBalance`].
+	pub(crate) const STORAGE_VERSION: StorageVersion = StorageVersion::new(1);
+
 	/// A instantiable pallet for receiving secure state synchronizations into Acurast.
 	#[pallet::pallet]
+	#[pallet::storage_version(STORAGE_VERSION)]
 	pub struct Pallet<T, I = ()>(PhantomData<(T, I)>);
+
+	#[pallet::hooks]
+	impl<T: Config<I>, I: 'static> Hooks<BlockNumberFor<T>> for Pallet<T, I> {
+		fn on_runtime_upgrade() -> Weight {
+			if Pallet::<T, I>::on_chain_storage_version() >= STORAGE_VERSION {
+				return T::DbWeight::get().reads(1);
+			}
+			Self::sync_inactive_vault_balance();
+			STORAGE_VERSION.put::<Pallet<T, I>>();
+			T::DbWeight::get().reads_writes(6, 3)
+		}
+	}
 
 	/// Configures the pallet.
 	#[pallet::config]
@@ -254,6 +270,12 @@ pub mod pallet {
 	pub type OutgoingTransferTTL<T: Config<I>, I: 'static = ()> =
 		StorageMap<_, Identity, ProxyChain, BlockNumberFor<T>, OptionQuery>;
 
+	/// The amount of [`Config::EthereumVault`] and [`Config::SolanaVault`] balance currently deactivated,
+	/// see [`Pallet::sync_inactive_vault_balance`].
+	#[pallet::storage]
+	pub type DeactivatedVaultBalance<T: Config<I>, I: 'static = ()> =
+		StorageValue<_, T::Balance, ValueQuery>;
+
 	#[pallet::genesis_config]
 	pub struct GenesisConfig<T: Config<I>, I: 'static = ()> {
 		pub initial_eth_token_allocation: Option<T::Balance>,
@@ -275,6 +297,7 @@ pub mod pallet {
 			if let Some(init_allocation) = self.initial_sol_token_allocation {
 				_ = T::Currency::mint_into(&T::SolanaVault::get(), init_allocation);
 			}
+			Pallet::<T, I>::sync_inactive_vault_balance();
 		}
 	}
 
@@ -456,6 +479,7 @@ pub mod pallet {
 					amount,
 				});
 			}
+			Self::sync_inactive_vault_balance();
 
 			Ok(())
 		}
@@ -480,6 +504,28 @@ pub mod pallet {
 	}
 
 	impl<T: Config<I>, I: 'static> Pallet<T, I> {
+		/// Keeps the [`Config::EthereumVault`] and [`Config::SolanaVault`] balances out of the active issuance,
+		/// since they back tokens circulating on the proxy chains.
+		///
+		/// Only moves the difference to [`DeactivatedVaultBalance`], so it never reactivates issuance deactivated by others.
+		pub(crate) fn sync_inactive_vault_balance() {
+			let ethereum_vault = T::EthereumVault::get();
+			let solana_vault = T::SolanaVault::get();
+			let mut current = T::Currency::balance(&ethereum_vault);
+			if solana_vault != ethereum_vault {
+				current = current.saturating_add(T::Currency::balance(&solana_vault));
+			}
+			let previous = DeactivatedVaultBalance::<T, I>::get();
+			if current > previous {
+				T::Currency::deactivate(current - previous);
+			} else if previous > current {
+				T::Currency::reactivate(previous - current);
+			} else {
+				return;
+			}
+			DeactivatedVaultBalance::<T, I>::put(current);
+		}
+
 		/// Removes the expired Hyperdrive (IBC) message of a transfer, refunding its fee from the fee vault to `source`.
 		fn do_remove_transfer_message(
 			proxy: ProxyChain,
@@ -599,6 +645,7 @@ pub mod pallet {
 						);
 						Error::<T, I>::TransferToVaultFailed
 					})?;
+					Self::sync_inactive_vault_balance();
 				}
 			}
 
@@ -750,6 +797,7 @@ pub mod pallet {
 									);
 									Error::<T, I>::TransferToVaultFailed
 								})?;
+								Self::sync_inactive_vault_balance();
 							}
 							Self::deposit_event(Event::TransferFromProxy {
 								source: proxy,

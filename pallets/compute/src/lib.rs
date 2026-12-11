@@ -367,6 +367,11 @@ pub mod pallet {
 	#[pallet::storage]
 	pub type InflationEnabled<T: Config<I>, I: 'static = ()> = StorageValue<_, bool, ValueQuery>;
 
+	/// The amount of [`Pallet::account_id`] balance currently deactivated, see [`Pallet::sync_inactive_balance`].
+	#[pallet::storage]
+	pub type DeactivatedBalance<T: Config<I>, I: 'static = ()> =
+		StorageValue<_, BalanceFor<T, I>, ValueQuery>;
+
 	pub(crate) const STORAGE_VERSION: StorageVersion = StorageVersion::new(11);
 
 	#[pallet::pallet]
@@ -563,6 +568,11 @@ pub mod pallet {
 
 			let used_weight = Self::reward_collator(collators_reward);
 			weight = weight.saturating_add(used_weight);
+
+			// syncing every block also deactivates the existing balance in the first block after the upgrade,
+			// so no migration is needed; reward claims stay counted as inactive until the next block
+			Self::sync_inactive_balance();
+			weight = weight.saturating_add(T::DbWeight::get().reads_writes(4, 2));
 
 			weight
 		}

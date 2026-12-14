@@ -6141,3 +6141,38 @@ fn test_slash_reward_split() {
 		assert!(lost >= slashed / 2, "slashed {slashed}, balance change {lost}");
 	});
 }
+
+#[test]
+fn test_pallet_account_balance_is_inactive() {
+	use frame_support::traits::fungible::Inspect;
+
+	ExtBuilder.build().execute_with(|| {
+		assert_ok!(Compute::enable_inflation(RuntimeOrigin::root()));
+		let pallet_account = Compute::account_id();
+		// balance existing before the upgrade gets deactivated in the next block
+		assert_ok!(Balances::force_set_balance(
+			RuntimeOrigin::root(),
+			pallet_account.clone(),
+			1_000 * UNIT
+		));
+		assert_eq!(Balances::inactive_issuance(), 0);
+
+		roll_to_block(2);
+		assert_eq!(Balances::inactive_issuance(), 1_000 * UNIT);
+
+		// minted inflation is deactivated as well
+		roll_to_block(250);
+		let balance = Balances::balance(&pallet_account);
+		assert!(balance > 1_000 * UNIT);
+		assert_eq!(Balances::inactive_issuance(), balance);
+
+		// paid out rewards are reactivated in the next block
+		assert_ok!(Balances::force_set_balance(
+			RuntimeOrigin::root(),
+			pallet_account.clone(),
+			10 * UNIT
+		));
+		roll_to_block(251);
+		assert_eq!(Balances::inactive_issuance(), Balances::balance(&pallet_account));
+	});
+}

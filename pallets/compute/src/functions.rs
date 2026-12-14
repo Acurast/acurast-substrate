@@ -3,7 +3,9 @@ use acurast_common::{
 };
 use frame_support::{
 	dispatch::DispatchResult,
-	traits::{fungible::Balanced, Currency, ExistenceRequirement, Get, Imbalance, IsType},
+	traits::{
+		fungible, fungible::Balanced, Currency, ExistenceRequirement, Get, Imbalance, IsType,
+	},
 };
 use frame_system::pallet_prelude::BlockNumberFor;
 use sp_core::U256;
@@ -16,17 +18,34 @@ use sp_std::prelude::*;
 
 use crate::{
 	BalanceFor, BlockAuthorProvider, CollatorRewards, CommitMetricsInfo, Commitments,
-	ComputeBasedRewards, Config, CurrentCycle, CycleFor, EpochOf, Error, InflationEnabled,
-	InflationInfo, InflationInfoFor, LastMetricPoolId, Metric, MetricCommit, MetricPool,
-	MetricPoolConfigValues, MetricPoolFor, MetricPoolLookup, MetricPoolName, MetricPoolUpdateInfo,
-	MetricPools, Metrics, MetricsEpochSum, NextCommitmentId, Pallet, ProcessorState,
-	ProcessorStateFor, ProcessorStatus, Processors, ProvisionalBuffer, RewardBudget,
-	RewardContributionProvider, RewardInfo, SlidingBuffer, StakeBasedRewards, PER_TOKEN_DECIMALS,
+	ComputeBasedRewards, Config, CurrentCycle, CycleFor, DeactivatedBalance, EpochOf, Error,
+	InflationEnabled, InflationInfo, InflationInfoFor, LastMetricPoolId, Metric, MetricCommit,
+	MetricPool, MetricPoolConfigValues, MetricPoolFor, MetricPoolLookup, MetricPoolName,
+	MetricPoolUpdateInfo, MetricPools, Metrics, MetricsEpochSum, NextCommitmentId, Pallet,
+	ProcessorState, ProcessorStateFor, ProcessorStatus, Processors, ProvisionalBuffer,
+	RewardBudget, RewardContributionProvider, RewardInfo, SlidingBuffer, StakeBasedRewards,
+	PER_TOKEN_DECIMALS,
 };
 
 impl<T: Config<I>, I: 'static> Pallet<T, I> {
 	pub fn account_id() -> T::AccountId {
 		T::PalletId::get().into_account_truncating()
+	}
+
+	/// Keeps the [`Self::account_id`] balance out of the active issuance, since it holds minted rewards not yet paid out.
+	///
+	/// Only moves the difference to [`DeactivatedBalance`], so it never reactivates issuance deactivated by others.
+	pub(crate) fn sync_inactive_balance() {
+		let current = <T::Currency as fungible::Inspect<_>>::balance(&Self::account_id());
+		let previous = DeactivatedBalance::<T, I>::get();
+		if current > previous {
+			<T::Currency as fungible::Unbalanced<_>>::deactivate(current - previous);
+		} else if previous > current {
+			<T::Currency as fungible::Unbalanced<_>>::reactivate(previous - current);
+		} else {
+			return;
+		}
+		DeactivatedBalance::<T, I>::put(current);
 	}
 
 	pub fn advance_epoch(block_number: BlockNumberFor<T>) -> (EpochOf<T>, EpochOf<T>) {

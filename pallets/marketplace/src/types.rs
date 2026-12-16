@@ -210,9 +210,6 @@ pub struct Pricing<Reward> {
 	pub scheduling_window: SchedulingWindow,
 }
 
-/// DEPRECATED.
-pub type PricingFor<T> = Pricing<<T as Config>::Balance>;
-
 /// Specifier of execution(s) to be assigned in a [`Assignment`].
 ///
 /// It is probable that this is further extended with a `Range` variant to save on the number of matching proposals required.

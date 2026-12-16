@@ -11,18 +11,18 @@ use frame_support::{
 use acurast_runtime_common::{
 	constants::{DAYS, HOURS, UNIT},
 	types::{AccountId, Balance, BlockNumber},
+	utils::AuthorProvider,
 	weight,
 };
 use pallet_acurast::ManagerProviderForEligibleProcessor;
-use pallet_acurast_compute::BlockAuthorProvider;
 use sp_core::ConstU32;
 use sp_runtime::{FixedU128, Perbill, Perquintill};
 
 use crate::{
 	constants::CommitmentCollectionId,
 	pallets::pallet_acurast_processor_manager_config::AcurastManagerIdProvider, Acurast,
-	AcurastProcessorManager, AcurastTokenConversion, Authorship, Balances, EnsureCouncilOrRoot,
-	RootAccountId, Runtime, Treasury, Uniques,
+	AcurastProcessorManager, AcurastTokenConversion, Balances, EnsureCouncilOrRoot, RootAccountId,
+	Runtime, Treasury, Uniques,
 };
 
 parameter_types! {
@@ -96,16 +96,9 @@ impl pallet_acurast_compute::Config for Runtime {
 	type InflationHandler = ResolveTo<TreasuryAccountId, Balances>;
 	type CreateModifyPoolOrigin = EnsureCouncilOrRoot;
 	type OperatorOrigin = EnsureCouncilOrRoot;
-	type AuthorProvider = AuthorProvider;
+	type AuthorProvider = AuthorProvider<Runtime>;
 	type Slashable = AcurastTokenConversion;
 	type WeightInfo = weight::pallet_acurast_compute::WeightInfo<Runtime>;
-}
-
-pub struct AuthorProvider;
-impl BlockAuthorProvider<<Runtime as frame_system::Config>::AccountId> for AuthorProvider {
-	fn author() -> Option<<Runtime as frame_system::Config>::AccountId> {
-		Authorship::author()
-	}
 }
 
 pub struct AcurastCommitmentIdProvider;

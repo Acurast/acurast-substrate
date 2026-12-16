@@ -100,6 +100,7 @@ fn test_valid_deregister() {
 
 		// the remaining budget got refunded
 		assert_eq!(0, AcurastMarketplace::reserved(&job_id1));
+		assert!(!crate::JobBudgets::<Test>::contains_key(&job_id1));
 
 		assert_eq!(
 			events(),
@@ -3006,99 +3007,97 @@ fn test_update_available_modules_is_fundable() {
 }
 
 #[test]
-fn test_pricing_cleared_in_idle_time() {
-	use crate::migration::{entry_weight, step_weight, StoredAdvertisementPricing};
+fn test_upgrade_on_current_version_schedules_no_cleanup() {
+	use frame_support::traits::GetStorageVersion;
+
+	ExtBuilder.build().execute_with(|| {
+		crate::STORAGE_VERSION.put::<AcurastMarketplace>();
+		AcurastMarketplace::on_runtime_upgrade();
+		assert_eq!(crate::STORAGE_VERSION, AcurastMarketplace::on_chain_storage_version());
+		assert_eq!(None, AcurastMarketplace::migration_cursor());
+	});
+}
+
+#[test]
+fn test_zero_budgets_removed_in_idle_time() {
+	use crate::{
+		migration::{entry_weight, step_weight},
+		JobBudgets,
+	};
 	use frame_support::{
 		traits::{Get, GetStorageVersion, StorageVersion},
 		weights::{RuntimeDbWeight, Weight},
 	};
 
-	const PER_BLOCK: u32 = 200;
+	const PER_BLOCK: u32 = 50;
 	let entries = 2 * PER_BLOCK + 1;
-	let budget = step_weight::<Test>() + entry_weight::<Test>() * PER_BLOCK as u64;
-	let pricing_count = || StoredAdvertisementPricing::<Test>::iter_values().count();
+	let cursor_read =
+		<<Test as frame_system::Config>::DbWeight as Get<RuntimeDbWeight>>::get().reads(1);
+	let budget = cursor_read + step_weight::<Test>() + entry_weight::<Test>() * PER_BLOCK as u64;
+	let job_id = |i: u32| (MultiOrigin::Acurast(alice_account_id()), i as u128);
+	let count = || JobBudgets::<Test>::iter_values().count();
 
 	let mut ext = ExtBuilder.build();
 	ext.execute_with(|| {
-		StorageVersion::new(7).put::<AcurastMarketplace>();
+		StorageVersion::new(8).put::<AcurastMarketplace>();
 		for i in 0..entries {
-			let mut account = [0u8; 32];
-			account[..4].copy_from_slice(&i.to_le_bytes());
-			StoredAdvertisementPricing::<Test>::insert(
-				AccountId::new(account),
-				crate::Pricing {
-					fee_per_millisecond: 1,
-					fee_per_storage_byte: 1,
-					base_fee_per_execution: 0,
-					scheduling_window: crate::SchedulingWindow::Delta(1),
-				},
-			);
+			JobBudgets::<Test>::insert(job_id(i), if i % 3 == 0 { 7 } else { 0 });
 		}
 		// nothing is cleared before the upgrade schedules the cleanup
 		AcurastMarketplace::on_idle(1u32.into(), budget * 2);
-		assert_eq!(entries as usize, pricing_count());
+		assert_eq!(entries as usize, count());
 
-		// the upgrade sets the storage version right away
 		AcurastMarketplace::on_runtime_upgrade();
-		assert_eq!(StorageVersion::new(8), AcurastMarketplace::on_chain_storage_version());
+		assert_eq!(crate::STORAGE_VERSION, AcurastMarketplace::on_chain_storage_version());
 		assert_eq!(Some(Default::default()), AcurastMarketplace::migration_cursor());
 
-		// no idle weight left, nothing is cleared
 		assert_eq!(Weight::zero(), AcurastMarketplace::on_idle(1u32.into(), Weight::zero()));
+		assert_eq!(entries as usize, count());
 	});
-	// `clear_prefix` only limits removals of committed keys, so commit like a block would
 	ext.commit_all().unwrap();
 
 	for block in 1..=3u32 {
 		ext.execute_with(|| {
-			// `on_idle` spends half of the remaining weight
 			assert!(AcurastMarketplace::on_idle(block.into(), budget * 2).all_lte(budget));
 		});
 		ext.commit_all().unwrap();
 		ext.execute_with(|| {
-			assert_eq!(entries.saturating_sub(block * PER_BLOCK) as usize, pricing_count());
+			let unchecked = AcurastMarketplace::migration_cursor().map_or(0, |cursor| {
+				let mut budgets = JobBudgets::<Test>::iter_values();
+				budgets.set_last_raw_key(cursor.into_inner());
+				budgets.count()
+			});
+			assert_eq!(entries.saturating_sub(block * PER_BLOCK) as usize, unchecked);
 		});
 	}
 
 	ext.execute_with(|| {
-		assert_eq!(StorageVersion::new(8), AcurastMarketplace::on_chain_storage_version());
 		assert_eq!(None, AcurastMarketplace::migration_cursor());
-		let migration_events: Vec<_> = events()
+		for i in 0..entries {
+			assert_eq!(i % 3 == 0, JobBudgets::<Test>::contains_key(job_id(i)));
+		}
+		assert_eq!(7, AcurastMarketplace::reserved(&job_id(0)));
+		let cleanup_events: Vec<_> = events()
 			.into_iter()
 			.filter(|e| {
 				matches!(
 					e,
 					RuntimeEvent::AcurastMarketplace(
-						crate::Event::V8MigrationStarted | crate::Event::V8MigrationCompleted
+						crate::Event::MigrationStarted | crate::Event::MigrationCompleted
 					)
 				)
 			})
 			.collect();
 		assert_eq!(
 			vec![
-				RuntimeEvent::AcurastMarketplace(crate::Event::V8MigrationStarted),
-				RuntimeEvent::AcurastMarketplace(crate::Event::V8MigrationCompleted),
+				RuntimeEvent::AcurastMarketplace(crate::Event::MigrationStarted),
+				RuntimeEvent::AcurastMarketplace(crate::Event::MigrationCompleted),
 			],
-			migration_events
+			cleanup_events
 		);
 
 		// a finished cleanup only checks for the cursor
-		assert_eq!(
-			<<Test as frame_system::Config>::DbWeight as Get<RuntimeDbWeight>>::get().reads(1),
-			AcurastMarketplace::on_idle(4u32.into(), budget)
-		);
-	});
-}
-
-#[test]
-fn test_upgrade_on_current_version_schedules_no_cleanup() {
-	use frame_support::traits::{GetStorageVersion, StorageVersion};
-
-	ExtBuilder.build().execute_with(|| {
-		StorageVersion::new(8).put::<AcurastMarketplace>();
-		AcurastMarketplace::on_runtime_upgrade();
-		assert_eq!(StorageVersion::new(8), AcurastMarketplace::on_chain_storage_version());
-		assert_eq!(None, AcurastMarketplace::migration_cursor());
+		assert_eq!(cursor_read, AcurastMarketplace::on_idle(4u32.into(), budget));
 	});
 }
 
@@ -3351,6 +3350,86 @@ fn test_register_rejects_executions_ending_beyond_u64() {
 		assert_err_ignore_postinfo!(
 			register(registration(1, u64::MAX - 59_999)),
 			Error::<Test>::CalculationOverflow
+		);
+	});
+}
+
+#[test]
+fn test_cleanups_are_free_only_when_every_entry_is_removed() {
+	use crate::{AssignedProcessors, JobMatcher, StoredMatches};
+	use frame_support::dispatch::{DispatchResultWithPostInfo, Pays};
+
+	let job = |i: u128| (MultiOrigin::Acurast(alice_account_id()), i);
+	let assign = |i: u128| {
+		StoredMatches::<Test>::insert(
+			processor_account_id(),
+			job(i),
+			Assignment {
+				execution: ExecutionSpecifier::All,
+				slot: 0,
+				start_delay: 0,
+				fee_per_execution: 1000,
+				acknowledged: true,
+				sla: SLA { total: 1, met: 0 },
+				pub_keys: PubKeys::default(),
+			},
+		);
+		AssignedProcessors::<Test>::insert(job(i), processor_account_id(), ());
+	};
+	let pays = |result: DispatchResultWithPostInfo| result.unwrap().pays_fee;
+
+	ExtBuilder.build().execute_with(|| {
+		assert_ok!(Timestamp::set(RuntimeOrigin::none(), 1_671_800_100_000));
+		(1..=3).for_each(assign);
+
+		assert_eq!(
+			Pays::No,
+			pays(AcurastMarketplace::cleanup_assignments(
+				RuntimeOrigin::signed(processor_account_id()),
+				bounded_vec![job(1), job(2)],
+			))
+		);
+		assert_eq!(
+			Pays::Yes,
+			pays(AcurastMarketplace::cleanup_assignments_for(
+				RuntimeOrigin::signed(bob_account_id()),
+				processor_account_id(),
+				bounded_vec![job(3), job(4)],
+			))
+		);
+		assert_eq!(0, StoredMatches::<Test>::iter_prefix(processor_account_id()).count());
+
+		assert_eq!(
+			Pays::Yes,
+			pays(AcurastMarketplace::cleanup_job_assignments(
+				RuntimeOrigin::signed(bob_account_id()),
+				job(1),
+			))
+		);
+		assign(5);
+		assert_eq!(
+			Pays::No,
+			pays(AcurastMarketplace::cleanup_job_assignments(
+				RuntimeOrigin::signed(bob_account_id()),
+				job(5),
+			))
+		);
+		assert!(AssignedProcessors::<Test>::iter_prefix(job(5)).next().is_none());
+
+		JobMatcher::<Test>::insert(job(6), bob_account_id());
+		assert_eq!(
+			Pays::No,
+			pays(AcurastMarketplace::cleanup_job_matcher(
+				RuntimeOrigin::signed(bob_account_id()),
+				job(6),
+			))
+		);
+		assert_eq!(
+			Pays::Yes,
+			pays(AcurastMarketplace::cleanup_job_matcher(
+				RuntimeOrigin::signed(bob_account_id()),
+				job(6),
+			))
 		);
 	});
 }

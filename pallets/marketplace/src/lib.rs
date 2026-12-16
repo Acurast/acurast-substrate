@@ -36,7 +36,7 @@ pub use benchmarking::BenchmarkHelper;
 pub mod pallet {
 	use acurast_common::{AdvertisementHandler, JobModules, ProcessorInfoProvider};
 	use frame_support::{
-		dispatch::DispatchResultWithPostInfo,
+		dispatch::{DispatchResultWithPostInfo, PostDispatchInfo},
 		ensure,
 		pallet_prelude::*,
 		sp_runtime::{
@@ -145,7 +145,7 @@ pub mod pallet {
 		type BenchmarkHelper: crate::benchmarking::BenchmarkHelper<Self>;
 	}
 
-	pub(crate) const STORAGE_VERSION: StorageVersion = StorageVersion::new(8);
+	pub(crate) const STORAGE_VERSION: StorageVersion = StorageVersion::new(9);
 
 	#[pallet::pallet]
 	#[pallet::storage_version(STORAGE_VERSION)]
@@ -290,8 +290,8 @@ pub mod pallet {
 	#[pallet::getter(fn min_fee_per_millisecond)]
 	pub type MinFeePerMillisecond<T: Config> = StorageValue<_, T::Balance, ValueQuery>;
 
-	/// Cursor of the background cleanup of the removed advertisement pricing storage, present
-	/// while the cleanup runs. Empty until the first step.
+	/// Cursor of the background cleanup of zero [`JobBudgets`] entries, present while the
+	/// cleanup runs. Empty until the first step.
 	#[pallet::storage]
 	#[pallet::getter(fn migration_cursor)]
 	pub type MigrationCursor<T: Config> =
@@ -346,9 +346,9 @@ pub mod pallet {
 		/// A registration was successfully matched. [JobId]
 		JobExecutionMatchedV2(JobId<T::AccountId>),
 		/// Migration started.
-		V8MigrationStarted,
+		MigrationStarted,
 		/// Migration completed.
-		V8MigrationCompleted,
+		MigrationCompleted,
 		/// Processor assignments cleaned up
 		ProcessorAssignmentsCleanedUp(
 			T::AccountId,
@@ -533,7 +533,7 @@ pub mod pallet {
 		) -> frame_support::weights::Weight {
 			// half of the idle weight, leaving a margin for estimation errors and other pallets
 			let mut meter = frame_support::weights::WeightMeter::with_limit(remaining_weight / 2);
-			crate::migration::clear_pricing::<T>(&mut meter);
+			crate::migration::clear_zero_budgets::<T>(&mut meter);
 			meter.consumed()
 		}
 	}
@@ -751,9 +751,9 @@ pub mod pallet {
 			job_ids: BoundedVec<JobId<T::AccountId>, T::MaxJobCleanups>,
 		) -> DispatchResultWithPostInfo {
 			let who = ensure_signed(origin)?;
-			Self::do_cleanup_assignments(&who, job_ids.as_slice())?;
+			let pays = Self::do_cleanup_assignments(&who, job_ids.as_slice())?;
 			Self::deposit_event(Event::ProcessorAssignmentsCleanedUp(who, job_ids));
-			Ok(().into())
+			Ok(pays.into())
 		}
 
 		/// Registers a deployment, optionally transfering (reusing) keys from a previously registered job, inheriting its editor.
@@ -955,9 +955,9 @@ pub mod pallet {
 			job_ids: BoundedVec<JobId<T::AccountId>, T::MaxJobCleanups>,
 		) -> DispatchResultWithPostInfo {
 			_ = ensure_signed(origin)?;
-			Self::do_cleanup_assignments(&processor, job_ids.as_slice())?;
+			let pays = Self::do_cleanup_assignments(&processor, job_ids.as_slice())?;
 			Self::deposit_event(Event::ProcessorAssignmentsCleanedUp(processor, job_ids));
-			Ok(().into())
+			Ok(pays.into())
 		}
 
 		/// Weighed for `2 * MaxSlots` assignments, the bound for a `Competing` job (two consecutive
@@ -982,7 +982,10 @@ pub mod pallet {
 				}
 				Self::deposit_event(Event::JobAssignmentsCleanedUp(job_id));
 			}
-			Ok(Some(<T as Config>::WeightInfo::cleanup_job_assignments(removed)).into())
+			Ok(PostDispatchInfo {
+				actual_weight: Some(<T as Config>::WeightInfo::cleanup_job_assignments(removed)),
+				pays_fee: if removed > 0 { Pays::No } else { Pays::Yes },
+			})
 		}
 
 		#[pallet::call_index(17)]
@@ -1009,12 +1012,12 @@ pub mod pallet {
 			let is_expired = <StoredJobRegistration<T>>::get(&job_id.0, job_id.1)
 				.map(|job| job.schedule.is_expired(now, T::ReportTolerance::get()))
 				.unwrap_or(true);
+			let removed = is_expired && <JobMatcher<T>>::take(&job_id).is_some();
 			if is_expired {
-				<JobMatcher<T>>::remove(job_id.clone());
 				Self::deposit_event(Event::JobMatcherEntryCleanedUp(job_id));
 			}
 
-			Ok(().into())
+			Ok(if removed { Pays::No } else { Pays::Yes }.into())
 		}
 
 		/// Updates the modules available on the calling processor.
@@ -1056,28 +1059,23 @@ pub mod pallet {
 
 	impl<T: Config> JobBudget<T> for Pallet<T> {
 		fn reserve(job_id: &JobId<T::AccountId>, reward: T::Balance) -> Result<(), ()> {
-			<JobBudgets<T>>::mutate(job_id, |amount| {
-				*amount = amount.checked_add(&reward).ok_or(())?;
+			<JobBudgets<T>>::try_mutate_exists(job_id, |amount| {
+				let total = amount.unwrap_or_default().checked_add(&reward).ok_or(())?;
+				*amount = (!total.is_zero()).then_some(total);
 				Ok(())
 			})
 		}
 
 		fn unreserve(job_id: &JobId<T::AccountId>, reward: T::Balance) -> Result<(), ()> {
-			<JobBudgets<T>>::mutate(job_id, |amount| {
-				if reward > *amount {
-					return Err(());
-				}
-				*amount = amount.checked_sub(&reward).ok_or(())?;
+			<JobBudgets<T>>::try_mutate_exists(job_id, |amount| {
+				let rest = amount.unwrap_or_default().checked_sub(&reward).ok_or(())?;
+				*amount = (!rest.is_zero()).then_some(rest);
 				Ok(())
 			})
 		}
 
 		fn unreserve_remaining(job_id: &JobId<T::AccountId>) -> T::Balance {
-			<JobBudgets<T>>::mutate(job_id, |amount| {
-				let remaining = *amount;
-				*amount = 0u8.into();
-				remaining
-			})
+			<JobBudgets<T>>::take(job_id)
 		}
 
 		fn reserved(job_id: &JobId<T::AccountId>) -> T::Balance {

@@ -511,12 +511,11 @@ pub mod pallet {
 		BalanceFor<T, I>: From<u128>,
 	{
 		fn on_initialize(block_number: BlockNumberFor<T>) -> frame_support::weights::Weight {
-			let mut weight = T::DbWeight::get().reads(1);
-
 			// The pallet initializes its cycle tracking on the first block transition (block 1 → block 2), so the epoch_start will be 2.
 			let current_cycle = Self::current_cycle();
 			let epoch_start = current_cycle.epoch_start;
 
+			let mut weight = T::WeightInfo::on_initialize_block();
 			let mut collators_reward: Option<BalanceFor<T, I>> = None;
 
 			let diff = block_number.saturating_sub(epoch_start);
@@ -531,48 +530,35 @@ pub mod pallet {
 			} else {
 				// Check if we're at an epoch boundary
 				if diff % T::Epoch::get() == Zero::zero() {
+					weight = T::WeightInfo::on_initialize_epoch();
 					let (last_epoch, current_epoch) = Self::advance_epoch(block_number);
-					weight = weight.saturating_add(T::DbWeight::get().writes(1));
 
 					// Calculate target token supply before inflating
 					let target_token_supply = T::TargetStakedTokenSupply::get()
 						.mul_floor(T::Currency::total_issuance().saturated_into::<u128>());
 
 					// Handle inflation-based reward distribution on new epoch
-					{
-						let inflation_info = Self::inflate();
-						weight = weight.saturating_add(T::DbWeight::get().reads(1));
-						let used_weight = Self::store_metrics_reward(
-							inflation_info.metrics_reward,
-							current_epoch,
-						);
-						weight = weight.saturating_add(used_weight);
-						let used_weight = Self::store_staked_compute_reward(
-							inflation_info.staked_compute_reward,
-							current_epoch,
-							last_epoch,
-							target_token_supply,
-						);
-						weight = weight.saturating_add(used_weight);
-						let used_weight =
-							Self::store_collators_reward(inflation_info.collators_reward);
-						collators_reward = Some(inflation_info.collators_reward);
-						weight = weight.saturating_add(used_weight);
-						if let Some(credit) = inflation_info.credit {
-							T::InflationHandler::on_unbalanced(credit);
-						}
-						weight = weight.saturating_add(T::DbWeight::get().writes(2));
+					let inflation_info = Self::inflate();
+					Self::store_metrics_reward(inflation_info.metrics_reward, current_epoch);
+					Self::store_staked_compute_reward(
+						inflation_info.staked_compute_reward,
+						current_epoch,
+						last_epoch,
+						target_token_supply,
+					);
+					<CollatorRewards<T, I>>::set(inflation_info.collators_reward);
+					collators_reward = Some(inflation_info.collators_reward);
+					if let Some(credit) = inflation_info.credit {
+						T::InflationHandler::on_unbalanced(credit);
 					}
 				}
 			}
 
-			let used_weight = Self::reward_collator(collators_reward);
-			weight = weight.saturating_add(used_weight);
+			Self::reward_collator(collators_reward);
 
 			// syncing every block also deactivates the existing balance in the first block after the upgrade,
 			// so no migration is needed; reward claims stay counted as inactive until the next block
 			Self::sync_inactive_balance();
-			weight = weight.saturating_add(T::DbWeight::get().reads_writes(4, 2));
 
 			weight
 		}

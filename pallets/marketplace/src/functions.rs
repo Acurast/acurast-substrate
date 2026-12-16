@@ -2,8 +2,8 @@ use acurast_common::{
 	AdvertisementHandler, JobModules, MultiOrigin, OnProcessorInvalidated, OnProcessorUnpaired,
 };
 use frame_support::{
-	ensure, pallet_prelude::DispatchResult, sp_runtime::DispatchError, traits::IsSubType,
-	BoundedVec,
+	dispatch::Pays, ensure, pallet_prelude::DispatchResult, sp_runtime::DispatchError,
+	traits::IsSubType, BoundedVec,
 };
 use pallet_acurast::{
 	utils::ensure_source_verified, IsFundableCall, JobId, JobRegistrationFor, StoredJobRegistration,
@@ -199,35 +199,38 @@ impl<T: Config> Pallet<T> {
 		Ok(())
 	}
 
+	/// Free of charge only if every listed job had its assignment removed, so no-op items cannot
+	/// ride along for free.
 	pub(crate) fn do_cleanup_assignments(
 		processor: &T::AccountId,
 		job_ids: &[JobId<T::AccountId>],
-	) -> DispatchResult {
+	) -> Result<Pays, DispatchError> {
 		let now = Self::now()?;
+		let mut removed: u32 = 0;
 		for job_id in job_ids {
-			Self::do_cleanup_assignment(processor, job_id, now)?;
+			if Self::do_cleanup_assignment(processor, job_id, now)? {
+				removed = removed.saturating_add(1);
+			}
 		}
-		Ok(())
+		Ok(if removed > 0 && removed as usize == job_ids.len() { Pays::No } else { Pays::Yes })
 	}
 
+	/// Returns whether the assignment was removed.
 	pub(crate) fn do_cleanup_assignment(
 		processor: &T::AccountId,
 		job_id: &JobId<T::AccountId>,
 		now: u64,
-	) -> DispatchResult {
+	) -> Result<bool, DispatchError> {
 		let Some(assignment) = <StoredMatches<T>>::get(processor, job_id) else {
-			return Ok(());
+			return Ok(false);
 		};
-		let Some(job) = <StoredJobRegistration<T>>::get(&job_id.0, job_id.1) else {
-			<StoredMatches<T>>::remove(processor, job_id);
-			<AssignedProcessors<T>>::remove(job_id, processor);
-			return Ok(());
-		};
-		if assignment.is_invalid(&job.schedule, now, T::ReportTolerance::get()) {
+		let stale = <StoredJobRegistration<T>>::get(&job_id.0, job_id.1)
+			.is_none_or(|job| assignment.is_invalid(&job.schedule, now, T::ReportTolerance::get()));
+		if stale {
 			<StoredMatches<T>>::remove(processor, job_id);
 			<AssignedProcessors<T>>::remove(job_id, processor);
 		}
-		Ok(())
+		Ok(stale)
 	}
 }
 

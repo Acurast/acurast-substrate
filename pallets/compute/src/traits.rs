@@ -33,6 +33,8 @@ pub trait WeightInfo {
 	fn compound_delegation() -> Weight;
 	fn compound_stake() -> Weight;
 	fn enable_inflation() -> Weight;
+	fn on_initialize_block() -> Weight;
+	fn on_initialize_epoch() -> Weight;
 }
 
 impl WeightInfo for () {
@@ -129,6 +131,12 @@ impl WeightInfo for () {
 	}
 
 	fn enable_inflation() -> Weight {
+		Weight::from_parts(10_000, 0)
+	}
+	fn on_initialize_block() -> Weight {
+		Weight::from_parts(10_000, 0)
+	}
+	fn on_initialize_epoch() -> Weight {
 		Weight::from_parts(10_000, 0)
 	}
 }

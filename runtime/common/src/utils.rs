@@ -2,8 +2,25 @@ use pallet_acurast::{
 	Attestation, AttestationSecurityLevel, BoundedAttestationContent, BoundedDeviceAttestation,
 	BoundedKeyDescription, IsFundableCall, VerifiedBootState,
 };
+use pallet_acurast_compute::BlockAuthorProvider;
 use pallet_acurast_processor_manager::{Config as ProcessorManagerConfig, OnboardingProvider};
-use sp_std::prelude::*;
+use sp_std::{marker::PhantomData, prelude::*};
+
+/// Provides the block author from `pallet_authorship`.
+pub struct AuthorProvider<Runtime>(PhantomData<Runtime>);
+impl<Runtime> BlockAuthorProvider<Runtime::AccountId> for AuthorProvider<Runtime>
+where
+	Runtime: pallet_authorship::Config,
+	Runtime::AccountId: From<[u8; 32]>,
+{
+	fn author() -> Option<Runtime::AccountId> {
+		let author = pallet_authorship::Pallet::<Runtime>::author();
+		// benchmarks run without a block author, so the collator transfer gets one to pay
+		#[cfg(feature = "runtime-benchmarks")]
+		let author = author.or(Some([1u8; 32].into()));
+		author
+	}
+}
 
 /// Resolves the account that pays the fee for `call` submitted by `who`.
 pub fn fee_payer<Runtime, P, OP>(

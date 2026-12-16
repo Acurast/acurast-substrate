@@ -12,7 +12,6 @@ use sp_core::U256;
 use sp_runtime::{
 	traits::{AccountIdConversion, CheckedAdd, One, Zero},
 	DispatchError, FixedPointNumber, FixedU128, Perquintill, SaturatedConversion, Saturating,
-	Weight,
 };
 use sp_std::prelude::*;
 
@@ -101,8 +100,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		}
 	}
 
-	pub fn store_metrics_reward(amount: BalanceFor<T, I>, current_epoch: EpochOf<T>) -> Weight {
-		let mut weight = Weight::default();
+	pub fn store_metrics_reward(amount: BalanceFor<T, I>, current_epoch: EpochOf<T>) {
 		if !amount.is_zero() {
 			ComputeBasedRewards::<T, I>::mutate(|r| {
 				r.mutate(
@@ -113,18 +111,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 					false,
 				);
 			});
-			weight = weight.saturating_add(T::DbWeight::get().reads_writes(1, 1));
 		}
-		weight
-	}
-
-	pub fn store_collators_reward(amount: BalanceFor<T, I>) -> Weight {
-		let mut weight = Weight::default();
-
-		<CollatorRewards<T, I>>::set(amount);
-		weight = weight.saturating_add(T::DbWeight::get().writes(1));
-
-		weight
 	}
 
 	pub fn validate_metric_pools(
@@ -159,10 +146,8 @@ where
 		current_epoch: EpochOf<T>,
 		last_epoch: EpochOf<T>,
 		target_token_supply: u128,
-	) -> Weight {
+	) {
 		// Store stake-based rewards split by pool (to avoid redoing this in every stake-based-reward-claiming heartbeat)
-		let mut weight = Weight::default();
-
 		for (pool_id, pool) in MetricPools::<T, I>::iter() {
 			// we have to use the pool's total compute from the last_epoch since only this one is a completed rolling sum
 			let target_weight_per_compute = U256::from(target_token_supply)
@@ -187,27 +172,17 @@ where
 					false,
 				);
 			});
-			weight = weight.saturating_add(T::DbWeight::get().reads_writes(2, 1));
 		}
-
-		weight
 	}
 
-	pub fn reward_collator(maybe_amount: Option<BalanceFor<T, I>>) -> Weight {
-		let mut weight = Weight::default();
-
-		let collators_reward = maybe_amount.unwrap_or_else(|| {
-			weight = weight.saturating_add(T::DbWeight::get().reads(1));
-
-			<CollatorRewards<T, I>>::get()
-		});
+	pub fn reward_collator(maybe_amount: Option<BalanceFor<T, I>>) {
+		let collators_reward = maybe_amount.unwrap_or_else(<CollatorRewards<T, I>>::get);
 
 		if !collators_reward.is_zero() {
 			let epoch_length: BlockNumberFor<T> = T::Epoch::get();
 			let collators_reward: u128 = collators_reward.saturated_into();
 			let collators_reward_per_block: BalanceFor<T, I> =
 				collators_reward.saturating_div(epoch_length.saturated_into()).into();
-			weight = weight.saturating_add(T::DbWeight::get().reads(1));
 			if let Some(author) = T::AuthorProvider::author() {
 				_ = T::Currency::transfer(
 					&Self::account_id(),
@@ -215,11 +190,8 @@ where
 					collators_reward_per_block,
 					ExistenceRequirement::KeepAlive,
 				);
-				weight = weight.saturating_add(T::DbWeight::get().writes(1));
 			}
 		}
-
-		weight
 	}
 
 	pub fn do_create_pool(

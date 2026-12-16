@@ -22,7 +22,7 @@ use pallet_acurast_token_conversion::Config as TokenConversionConfig;
 use crate::{
 	stub::{MILLIUNIT, UNIT},
 	types::*,
-	Call, Config, Pallet,
+	Call, CollatorRewards, Config, CurrentCycle, Pallet,
 };
 
 pub fn roll_to_block<T: Config<I>, I: 'static>(block_number: BlockNumberFor<T>)
@@ -34,6 +34,7 @@ where
 	let start: u32 = current_block + 1;
 	let end: u32 = block_number.into();
 	for block in start..=end {
+		System::<T>::reset_events();
 		System::<T>::set_block_number(block.into());
 		Pallet::<T, I>::on_initialize(block.into());
 	}
@@ -1012,6 +1013,49 @@ mod benches {
 		#[extrinsic_call]
 		_(RawOrigin::Root);
 
+		Ok(())
+	}
+
+	/// A block inside an epoch that pays the block author its collator reward.
+	#[benchmark]
+	fn on_initialize_block() -> Result<(), BenchmarkError> {
+		set_timestamp::<T>(1000);
+		let epoch_start: BlockNumberFor<T> = 2u32.into();
+		CurrentCycle::<T, I>::put(Cycle { epoch: 1u32.into(), epoch_start });
+		let reward: BalanceFor<T, I> = (1_000 * UNIT).into();
+		CollatorRewards::<T, I>::put(reward);
+		<T as Config<I>>::Currency::mint_into(&Compute::<T, I>::account_id(), reward)?;
+		let block = epoch_start + One::one();
+		System::<T>::set_block_number(block);
+
+		#[block]
+		{
+			Compute::<T, I>::on_initialize(block);
+		}
+
+		assert_eq!(Compute::<T, I>::current_cycle().epoch, 1u32.into());
+		Ok(())
+	}
+
+	/// An epoch boundary with inflation enabled and `MaxPools` pools to store rewards for.
+	#[benchmark]
+	fn on_initialize_epoch() -> Result<(), BenchmarkError> {
+		set_timestamp::<T>(1000);
+		Compute::<T, I>::enable_inflation(RawOrigin::Root.into())?;
+		while (Compute::<T, I>::last_metric_pool_id() as u32) < <T as Config<I>>::MaxPools::get() {
+			create_compute_pool::<T, I>();
+		}
+		let epoch_start: BlockNumberFor<T> = 2u32.into();
+		CurrentCycle::<T, I>::put(Cycle { epoch: 1u32.into(), epoch_start });
+		let block = epoch_start + <T as Config<I>>::Epoch::get();
+		System::<T>::set_block_number(block);
+
+		#[block]
+		{
+			Compute::<T, I>::on_initialize(block);
+		}
+
+		assert_eq!(Compute::<T, I>::current_cycle().epoch, 2u32.into());
 		Ok(())
 	}
 }

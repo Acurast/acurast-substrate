@@ -616,4 +616,10 @@ impl<T: frame_system::Config> crate::WeightInfo for WeightInfo<T> {
 	fn enable_inflation() -> Weight {
 		Weight::from_parts(10_000, 0)
 	}
+	fn on_initialize_block() -> Weight {
+		Weight::from_parts(10_000, 0)
+	}
+	fn on_initialize_epoch() -> Weight {
+		Weight::from_parts(10_000, 0)
+	}
 }

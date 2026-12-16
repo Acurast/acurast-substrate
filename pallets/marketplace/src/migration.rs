@@ -1,27 +1,24 @@
 use frame_support::{
+	sp_runtime::traits::Zero,
+	storage::unhashed,
 	traits::{GetStorageVersion, StorageVersion},
 	weights::{Weight, WeightMeter},
-	Blake2_128, BoundedVec,
+	BoundedVec,
 };
 use sp_core::Get;
 
 use super::*;
 
-/// Storage of the removed advertisement pricing, cleared by [`clear_pricing`].
-#[frame_support::storage_alias]
-pub(crate) type StoredAdvertisementPricing<T: Config> =
-	StorageMap<Pallet<T>, Blake2_128, <T as frame_system::Config>::AccountId, PricingFor<T>>;
+/// Storage version that removes zero [`JobBudgets`] entries.
+const TARGET: StorageVersion = STORAGE_VERSION;
 
-/// Storage version that removes [`StoredAdvertisementPricing`].
-const TARGET: StorageVersion = StorageVersion::new(8);
+/// Benchmarked proof size of one [`JobBudgets`] entry, trie overhead included.
+const ENTRY_PROOF_SIZE: u64 = 2507;
 
-/// Benchmarked proof size of one [`StoredAdvertisementPricing`] entry, trie overhead included.
-const ENTRY_PROOF_SIZE: u64 = 2548;
-
-/// Weight of removing one [`StoredAdvertisementPricing`] entry.
+/// Weight of checking and possibly removing one [`JobBudgets`] entry.
 pub(crate) fn entry_weight<T: Config>() -> Weight {
 	T::DbWeight::get()
-		.writes(1)
+		.reads_writes(1, 1)
 		.saturating_add(Weight::from_parts(0, ENTRY_PROOF_SIZE))
 }
 
@@ -30,7 +27,7 @@ pub(crate) fn step_weight<T: Config>() -> Weight {
 	T::DbWeight::get().writes(1)
 }
 
-/// Sets [`TARGET`] and schedules the [`StoredAdvertisementPricing`] cleanup on chains below it.
+/// Sets [`TARGET`] and schedules the zero [`JobBudgets`] cleanup on chains below it.
 pub fn on_runtime_upgrade<T: Config>() -> Weight {
 	if Pallet::<T>::on_chain_storage_version() >= TARGET {
 		return T::DbWeight::get().reads(1);
@@ -40,9 +37,9 @@ pub fn on_runtime_upgrade<T: Config>() -> Weight {
 	T::DbWeight::get().reads_writes(1, 2)
 }
 
-/// Clears as many [`StoredAdvertisementPricing`] entries as `meter` allows while a cleanup is
-/// scheduled, resuming from [`MigrationCursor`] and removing it once the map is empty.
-pub fn clear_pricing<T: Config>(meter: &mut WeightMeter) {
+/// Removes as many zero [`JobBudgets`] entries as `meter` allows while a cleanup is scheduled,
+/// resuming from [`MigrationCursor`] and removing it once all entries were checked.
+pub fn clear_zero_budgets<T: Config>(meter: &mut WeightMeter) {
 	if meter.try_consume(T::DbWeight::get().reads(1)).is_err() {
 		return;
 	}
@@ -60,20 +57,32 @@ pub fn clear_pricing<T: Config>(meter: &mut WeightMeter) {
 	meter.consume(step_weight::<T>());
 
 	if cursor.is_empty() {
-		Pallet::<T>::deposit_event(Event::<T>::V8MigrationStarted);
+		Pallet::<T>::deposit_event(Event::<T>::MigrationStarted);
 	}
-	let res = StoredAdvertisementPricing::<T>::clear(
-		limit.min(u32::MAX as u64) as u32,
-		(!cursor.is_empty()).then_some(&cursor[..]),
-	);
-	meter.consume(entry_weight::<T>().saturating_mul(res.backend as u64));
+	let mut budgets = JobBudgets::<T>::iter_values();
+	if !cursor.is_empty() {
+		budgets.set_last_raw_key(cursor.into_inner());
+	}
+	let mut checked = 0u64;
+	let mut finished = false;
+	while checked < limit {
+		let Some(amount) = budgets.next() else {
+			finished = true;
+			break;
+		};
+		if amount.is_zero() {
+			unhashed::kill(budgets.last_raw_key());
+		}
+		checked += 1;
+	}
+	meter.consume(entry_weight::<T>().saturating_mul(checked));
 
-	match res.maybe_cursor {
-		// an unfitting cursor restarts the scan, which still progresses as cleared keys are gone
-		Some(next) => MigrationCursor::<T>::put(BoundedVec::try_from(next).unwrap_or_default()),
-		None => {
-			MigrationCursor::<T>::kill();
-			Pallet::<T>::deposit_event(Event::<T>::V8MigrationCompleted);
-		},
+	if finished {
+		MigrationCursor::<T>::kill();
+		Pallet::<T>::deposit_event(Event::<T>::MigrationCompleted);
+	} else {
+		MigrationCursor::<T>::put(
+			BoundedVec::try_from(budgets.last_raw_key().to_vec()).unwrap_or_default(),
+		);
 	}
 }

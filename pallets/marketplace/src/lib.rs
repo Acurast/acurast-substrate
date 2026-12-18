@@ -502,12 +502,15 @@ pub mod pallet {
 		JobRegistrationDurationBelowMinimum,
 		/// The job registration's `start_time` lies further than [`Config::MaxStartWindow`] in the future.
 		JobRegistrationStartTooFarInFuture,
-		/// The job registration's `max_start_delay` exceeds [`Config::MaxStartDelay`].
+		/// The job registration's `max_start_delay` exceeds [`Config::MaxStartDelay`], or for a competing job with
+		/// several executions, `interval - `[`Config::MatchingCompetingDueDelta`].
 		JobRegistrationMaxStartDelayExceeded,
 		/// Match is invalid due to a proposed `start_delay` exceeding the schedule's `max_start_delay`.
 		StartDelayExceedsMaxStartDelayInMatch,
 		/// The processor has no manager pairing
 		ProcessorHasNoManager,
+		/// Match is invalid since a proposed source has an unacknowledged assignment, or one with a different `start_delay`, for another pending execution of this job.
+		SourceAssignedToPendingExecutionInMatch,
 	}
 
 	#[pallet::hooks]

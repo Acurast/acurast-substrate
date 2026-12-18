@@ -77,12 +77,21 @@ impl<T: Config> JobHooks<T> for Pallet<T> {
 			},
 			AssignmentStrategy::Competing => {
 				// ensure the interval is big enough for matchings and acknowledgments to happen
-
-				ensure!(
-					registration.schedule.execution_count() <= 1
-						|| registration.schedule.interval >= T::MatchingCompetingMinInterval::get(),
-					Error::<T>::JobRegistrationIntervalBelowMinimum
-				);
+				if registration.schedule.execution_count() > 1 {
+					ensure!(
+						registration.schedule.interval >= T::MatchingCompetingMinInterval::get(),
+						Error::<T>::JobRegistrationIntervalBelowMinimum
+					);
+					// an execution must start before the next one can be matched
+					ensure!(
+						registration.schedule.max_start_delay
+							<= registration
+								.schedule
+								.interval
+								.saturating_sub(T::MatchingCompetingDueDelta::get()),
+						Error::<T>::JobRegistrationMaxStartDelayExceeded
+					);
+				}
 			},
 		}
 

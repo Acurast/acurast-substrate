@@ -390,6 +390,17 @@ impl<T: Config> Pallet<T> {
 										return Err(Error::<T>::DuplicateSourceInMatch);
 									}
 								}
+								// an acknowledged execution is still reported through the new assignment, so it must keep its start delay
+								ensure!(
+									prev_assignment.is_invalid(
+										&registration.schedule,
+										now,
+										T::ReportTolerance::get()
+									) || (prev_assignment.acknowledged
+										&& prev_assignment.start_delay
+											== planned_execution.start_delay),
+									Error::<T>::SourceAssignedToPendingExecutionInMatch
+								);
 								*s = Some(Assignment {
 									slot: slot as u8,
 									execution: ExecutionSpecifier::Index(m.execution_index),

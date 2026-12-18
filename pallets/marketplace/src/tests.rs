@@ -3433,3 +3433,132 @@ fn test_cleanups_are_free_only_when_every_entry_is_removed() {
 		);
 	});
 }
+
+fn competing_registration(start: u64, end: u64, max_start_delay: u64) -> JobRegistrationFor<Test> {
+	JobRegistrationFor::<Test> {
+		script: script(),
+		allowed_sources: None,
+		allow_only_verified_sources: false,
+		schedule: Schedule {
+			duration: 200_000,
+			start_time: start,
+			end_time: end,
+			interval: 300_000,
+			max_start_delay,
+		},
+		memory: 5_000u32,
+		network_requests: 5,
+		storage: 20_000u32,
+		required_modules: JobModules::default(),
+		extra: RegistrationExtra {
+			requirements: JobRequirements {
+				assignment_strategy: AssignmentStrategy::Competing,
+				slots: 1,
+				reward: 1_000_000,
+				min_reputation: None,
+				processor_version: None,
+				runtime: Runtime::NodeJS,
+			},
+		},
+	}
+}
+
+fn execution_match(
+	job_id: &pallet_acurast::JobId<AccountId>,
+	execution_index: u64,
+	start_delay: u64,
+) -> BoundedVec<crate::ExecutionMatchFor<Test>, <Test as Config>::MaxProposedExecutionMatches> {
+	vec![ExecutionMatch {
+		job_id: job_id.clone(),
+		execution_index,
+		sources: bounded_vec![PlannedExecution { source: processor_account_id(), start_delay }],
+	}]
+	.try_into()
+	.unwrap()
+}
+
+#[test]
+fn test_register_competing_limits_max_start_delay_to_matching_window() {
+	let start: u64 = 1_700_000_000_000;
+	// interval - MatchingCompetingDueDelta
+	let limit: u64 = 300_000 - 120_000;
+	ExtBuilder.build().execute_with(|| {
+		later(start - 100_000);
+		assert_err_ignore_postinfo!(
+			Acurast::register(
+				RuntimeOrigin::signed(alice_account_id()),
+				competing_registration(start, start + 300_001, limit + 1)
+			),
+			Error::<Test>::JobRegistrationMaxStartDelayExceeded
+		);
+		assert_ok!(Acurast::register(
+			RuntimeOrigin::signed(alice_account_id()),
+			competing_registration(start, start + 300_001, limit)
+		));
+		assert_ok!(Acurast::register(
+			RuntimeOrigin::signed(alice_account_id()),
+			competing_registration(start, start + 1, limit + 1)
+		));
+	});
+}
+
+#[test]
+fn test_same_source_matched_for_next_execution_reports_both() {
+	let start: u64 = 1_700_000_000_000;
+	let report = |job_id: &pallet_acurast::JobId<AccountId>| {
+		AcurastMarketplace::report(
+			RuntimeOrigin::signed(processor_account_id()),
+			job_id.clone(),
+			ExecutionResult::Success(operation_hash()),
+		)
+	};
+	ExtBuilder.build().execute_with(|| {
+		later(start - 100_000);
+		let job_id = (MultiOrigin::Acurast(alice_account_id()), Acurast::job_id_sequence() + 1);
+		assert_ok!(Acurast::register(
+			RuntimeOrigin::signed(alice_account_id()),
+			competing_registration(start, start + 300_001, 180_000)
+		));
+		AcurastMarketplace::do_advertise(&processor_account_id(), None, None).unwrap();
+
+		later(start - 10_000);
+		assert_ok!(AcurastMarketplace::propose_execution_matching(
+			RuntimeOrigin::signed(charlie_account_id()),
+			execution_match(&job_id, 0, 0),
+		));
+		assert_ok!(AcurastMarketplace::acknowledge_execution_match(
+			RuntimeOrigin::signed(processor_account_id()),
+			job_id.clone(),
+			0,
+			PubKeys::default(),
+		));
+
+		later(start + 190_000);
+		assert_err_ignore_postinfo!(
+			AcurastMarketplace::propose_execution_matching(
+				RuntimeOrigin::signed(bob_account_id()),
+				execution_match(&job_id, 1, 100_000),
+			),
+			Error::<Test>::SourceAssignedToPendingExecutionInMatch
+		);
+		assert_ok!(AcurastMarketplace::propose_execution_matching(
+			RuntimeOrigin::signed(bob_account_id()),
+			execution_match(&job_id, 1, 0),
+		));
+		assert_ok!(AcurastMarketplace::acknowledge_execution_match(
+			RuntimeOrigin::signed(processor_account_id()),
+			job_id.clone(),
+			1,
+			PubKeys::default(),
+		));
+
+		later(start + 195_000);
+		assert_ok!(report(&job_id));
+		later(start + 300_000 + 195_000);
+		assert_ok!(report(&job_id));
+		assert_eq!(
+			AcurastMarketplace::stored_matches(processor_account_id(), job_id.clone()),
+			None
+		);
+	});
+}

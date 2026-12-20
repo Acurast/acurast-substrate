@@ -1,12 +1,14 @@
 use derive_more::{From, Into};
 use frame_support::{
+	parameter_types,
 	traits::{Currency, EitherOfDiverse},
 	weights::{WeightToFeeCoefficient, WeightToFeeCoefficients, WeightToFeePolynomial},
 };
 use frame_system::EnsureRoot;
+use pallet_acurast_compute::{migration::V12 as ComputeV12, MetricPoolName};
 use pallet_acurast_processor_manager::onboarding::Onboarding;
 use smallvec::smallvec;
-use sp_runtime::{generic, impl_opaque_keys, AccountId32, Perbill};
+use sp_runtime::{generic, impl_opaque_keys, AccountId32, FixedU128, Perbill};
 use sp_std::prelude::*;
 
 use acurast_runtime_common::{
@@ -143,8 +145,18 @@ pub type UncheckedExtrinsic =
 pub type CheckedExtrinsic =
 	generic::CheckedExtrinsic<AccountId, RuntimeCall, TransactionExtensionV0>;
 
+parameter_types! {
+	/// Initial per-pool maximum metric, at most twice the highest value honest processors report.
+	pub PoolMaxMetrics: Vec<(MetricPoolName, FixedU128)> = vec![
+		(*b"v1_cpu_single_core______", FixedU128::from_rational(600_000_000, 1)),
+		(*b"v1_cpu_multi_core_______", FixedU128::from_rational(140_000_000, 1)),
+		(*b"v1_ram_total____________", FixedU128::from_rational(32 << 30, 1)),
+		(*b"v1_storage_avail________", FixedU128::from_rational(3_800_000_000_000, 1)),
+	];
+}
+
 /// Runtime migrations executed once on the next runtime upgrade.
-pub type Migrations = ();
+pub type Migrations = (ComputeV12<Runtime, (), PoolMaxMetrics>,);
 
 /// Executive: handles dispatch to the various modules.
 pub type Executive = frame_executive::Executive<

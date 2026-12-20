@@ -18,10 +18,10 @@ use crate::{
 	BalanceFor, BlockAuthorProvider, CollatorRewards, CommitMetricsInfo, Commitments,
 	ComputeBasedRewards, Config, CurrentCycle, CycleFor, EpochOf, Error, InflationEnabled,
 	InflationInfo, InflationInfoFor, LastMetricPoolId, Metric, MetricCommit, MetricPool,
-	MetricPoolConfigValues, MetricPoolFor, MetricPoolLookup, MetricPoolName, MetricPoolUpdateInfo,
-	MetricPools, Metrics, MetricsEpochSum, NextCommitmentId, Pallet, ProcessorState,
-	ProcessorStatus, Processors, ProvisionalBuffer, RewardBudget, RewardContributionProvider,
-	RewardInfo, SlidingBuffer, StakeBasedRewards, PER_TOKEN_DECIMALS,
+	MetricPoolConfigValues, MetricPoolFor, MetricPoolLookup, MetricPoolMaxMetrics, MetricPoolName,
+	MetricPoolUpdateInfo, MetricPools, Metrics, MetricsEpochSum, NextCommitmentId, Pallet,
+	ProcessorState, ProcessorStatus, Processors, ProvisionalBuffer, RewardBudget,
+	RewardContributionProvider, RewardInfo, SlidingBuffer, StakeBasedRewards, PER_TOKEN_DECIMALS,
 };
 
 impl<T: Config<I>, I: 'static> Pallet<T, I> {
@@ -455,6 +455,7 @@ where
 		let mut prev_metrics: Vec<(PoolId, Metric)> = vec![];
 		let mut prev_metrics_sum: Vec<(PoolId, (Metric, Metric))> = vec![];
 		let mut prev_pool_totals: Vec<(PoolId, (Metric, Perquintill))> = vec![];
+		let maxima = <MetricPoolMaxMetrics<T, I>>::get();
 		for (pool_id, numerator, denominator) in metrics {
 			if !pool_ids.contains(pool_id) {
 				continue;
@@ -465,6 +466,9 @@ where
 			) else {
 				continue;
 			};
+			if Self::exceeds_pool_max_metric(&maxima, *pool_id, metric) {
+				continue;
+			}
 			let maybe_current_metric = Metrics::<T, I>::get(processor, pool_id);
 			let first_in_epoch = maybe_current_metric
 				.as_ref()
@@ -503,6 +507,14 @@ where
 		}
 	}
 
+	fn exceeds_pool_max_metric(
+		maxima: &[(PoolId, Metric)],
+		pool_id: PoolId,
+		metric: Metric,
+	) -> bool {
+		maxima.iter().any(|(id, max)| *id == pool_id && metric > *max)
+	}
+
 	fn reuse_metrics(
 		processor: &T::AccountId,
 		manager_id: T::ManagerId,
@@ -512,8 +524,12 @@ where
 		let epoch = cycle.epoch;
 
 		let mut to_update: Vec<(PoolId, MetricCommit<_>)> = vec![];
+		let maxima = <MetricPoolMaxMetrics<T, I>>::get();
 		for (pool_id, metric) in Metrics::<T, I>::iter_prefix(processor) {
-			if epoch > metric.epoch && epoch - metric.epoch < T::MetricValidity::get() {
+			if epoch > metric.epoch
+				&& epoch - metric.epoch < T::MetricValidity::get()
+				&& !Self::exceeds_pool_max_metric(&maxima, pool_id, metric.metric)
+			{
 				to_update.push((pool_id, metric));
 			}
 		}

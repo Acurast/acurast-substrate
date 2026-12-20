@@ -148,7 +148,7 @@ impl crate::Config for Test {
 	type BenchmarkHelper = ();
 	type ProcessorVersion = acurast_common::Version;
 	type ProcessorInfoProvider = MockProcessorInfoProvider;
-	type OnProcessorInvalidated = ();
+	type OnProcessorInvalidated = RecordInvalidated;
 	type UpdateOrigin = EnsureRoot<Self::AccountId>;
 	type MaxVersions = CU32<2>;
 }
@@ -218,6 +218,21 @@ thread_local! {
 	/// The manager [MockProcessorInfoProvider] reports per processor.
 	pub static MANAGERS: core::cell::RefCell<sp_std::collections::btree_map::BTreeMap<AccountId, AccountId>> =
 		Default::default();
+	/// The processors [RecordInvalidated] was called for.
+	pub static INVALIDATED: core::cell::RefCell<Vec<AccountId>> = Default::default();
+}
+
+/// Records invalidated processors; reports nothing removed, like `()`.
+pub struct RecordInvalidated;
+impl acurast_common::OnProcessorInvalidated<AccountId> for RecordInvalidated {
+	fn processor_invalidated(processor: &AccountId) -> bool {
+		INVALIDATED.with(|invalidated| invalidated.borrow_mut().push(processor.clone()));
+		false
+	}
+}
+
+pub fn invalidated() -> Vec<AccountId> {
+	INVALIDATED.with(|invalidated| invalidated.borrow().clone())
 }
 
 pub fn events() -> Vec<RuntimeEvent> {

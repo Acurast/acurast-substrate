@@ -1014,4 +1014,15 @@ mod benches {
 
 		Ok(())
 	}
+	#[benchmark]
+	fn set_pool_max_metric() -> Result<(), BenchmarkError> {
+		set_timestamp::<T>(1000);
+		roll_to_block::<T, I>(100u32.into());
+		let pool_id = create_compute_pool::<T, I>();
+
+		#[extrinsic_call]
+		_(RawOrigin::Root, pool_id, Some(FixedU128::from_u32(1_000)));
+
+		Ok(())
+	}
 }

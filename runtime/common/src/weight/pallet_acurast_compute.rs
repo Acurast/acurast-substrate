@@ -656,4 +656,12 @@ impl<T: frame_system::Config> pallet_acurast_compute::WeightInfo for WeightInfo<
 			.saturating_add(Weight::from_parts(0, 0))
 			.saturating_add(T::DbWeight::get().writes(1))
 	}
+	/// Storage: `AcurastCompute::MetricPools` (r:1 w:0)
+	/// Storage: `AcurastCompute::MetricPoolMaxMetrics` (r:1 w:1)
+	fn set_pool_max_metric() -> Weight {
+		// shortcut: hand estimate, replaced by the next benchmark run
+		Weight::from_parts(15_000_000, 3714)
+			.saturating_add(T::DbWeight::get().reads(2))
+			.saturating_add(T::DbWeight::get().writes(1))
+	}
 }

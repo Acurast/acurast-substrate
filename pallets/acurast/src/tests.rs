@@ -919,8 +919,25 @@ mod rkp {
 			assert_eq!(RkpCertificateProcessor::<Test>::get(&cert_id), Some(account.clone()));
 			assert!(!StoredAttestation::<Test>::contains_key(&other));
 			assert!(events().contains(&RuntimeEvent::Acurast(
-				crate::Event::ProcessorAttestationReplaced(other, account)
+				crate::Event::ProcessorAttestationReplaced(other.clone(), account)
 			)));
+			// the displaced processor starts over, as after validate_processor
+			assert_eq!(invalidated(), vec![other]);
+		});
+	}
+
+	#[test]
+	fn reattesting_under_the_own_rkp_certificate_does_not_invalidate() {
+		ExtBuilder.build().execute_with(|| {
+			setup();
+			let (account, chain) = genuine();
+			manager(&account, Some(bob_account_id()));
+			assert_ok!(Acurast::submit_attestation(
+				RuntimeOrigin::signed(account.clone()),
+				chain.clone()
+			));
+			assert_ok!(Acurast::submit_attestation(RuntimeOrigin::signed(account), chain));
+			assert!(invalidated().is_empty());
 		});
 	}
 

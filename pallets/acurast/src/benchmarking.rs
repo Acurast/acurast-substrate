@@ -131,6 +131,8 @@ where
 	};
 
 	let bound: T::AccountId = account("bound", 0, SEED);
+	// the displaced processor's data is cleaned up as in `validate_processor`
+	T::BenchmarkHelper::setup_invalid_processor(&bound);
 	<StoredAttestation<T>>::insert(&bound, attestation.clone());
 	<RkpCertificateProcessor<T>>::insert(&cert_id, &bound);
 

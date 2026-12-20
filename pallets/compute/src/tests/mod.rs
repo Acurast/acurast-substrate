@@ -8,14 +8,17 @@ pub use test_actions::{compute_test_flow, events, roll_to_block, setup_balances,
 
 use frame_support::{assert_err, assert_ok};
 use sp_core::{bounded_vec, U256};
-use sp_runtime::{traits::Zero, AccountId32, FixedU128, Perbill, Perquintill};
+use sp_runtime::{
+	traits::{BadOrigin, Zero},
+	AccountId32, FixedU128, Perbill, Perquintill,
+};
 
 use crate::{
 	datastructures::{ProvisionalBuffer, SlidingBuffer},
 	mock::*,
 	stub::*,
 	types::*,
-	Config, Cycle, Error, Event,
+	Config, Cycle, Error, Event, MetricPoolMaxMetrics,
 };
 use acurast_common::{
 	CommitmentIdProvider, ComputeHooks, ManagerIdProvider, ManagerLookup, OnProcessorUnpaired,
@@ -2435,6 +2438,61 @@ fn test_create_pools_name_conflict() {
 			),
 			Error::<Test, ()>::PoolNameMustBeUnique
 		);
+	});
+}
+
+#[test]
+fn test_pool_max_metric() {
+	ExtBuilder.build().execute_with(|| {
+		assert_ok!(Compute::enable_inflation(RuntimeOrigin::root()));
+		setup_balances();
+		assert_ok!(Compute::create_pool(
+			RuntimeOrigin::root(),
+			*b"cpu-ops-per-second______",
+			Perquintill::from_percent(25),
+			bounded_vec![],
+		));
+		let max = FixedU128::from_u32(1000);
+		assert_err!(
+			Compute::set_pool_max_metric(RuntimeOrigin::signed(alice_account_id()), 1, Some(max)),
+			BadOrigin
+		);
+		assert_err!(
+			Compute::set_pool_max_metric(RuntimeOrigin::root(), 2, Some(max)),
+			Error::<Test, ()>::PoolNotFound
+		);
+		assert_ok!(Compute::set_pool_max_metric(RuntimeOrigin::root(), 1, Some(max)));
+		assert_eq!(MetricPoolMaxMetrics::<Test>::get().into_inner(), vec![(1, max)]);
+
+		roll_to_block(10);
+		let processor = alice_account_id();
+		let manager =
+			<Test as Config>::ManagerProviderForEligibleProcessor::lookup(&processor).unwrap();
+		Compute::commit(&processor, &manager, &[(1u8, 1001u128, 1u128)]);
+		assert_eq!(Compute::metrics(&processor, 1), None);
+
+		// warmup ends in epoch 3, the metric at the maximum counts
+		roll_to_block(302 + 39);
+		Compute::commit(&processor, &manager, &[(1u8, 1000u128, 1u128)]);
+		assert_eq!(
+			Compute::metrics(&processor, 1).unwrap(),
+			MetricCommit { epoch: 3, metric: max }
+		);
+		assert_eq!(Compute::metric_pools(1).unwrap().total.get(3), max);
+
+		// a stored metric above a lowered maximum is not reused
+		assert_ok!(Compute::set_pool_max_metric(
+			RuntimeOrigin::root(),
+			1,
+			Some(FixedU128::from_u32(500))
+		));
+		roll_to_block(302 + 130);
+		Compute::commit(&processor, &manager, &[]);
+		assert_eq!(Compute::metrics(&processor, 1).unwrap().epoch, 3);
+		assert_eq!(Compute::metric_pools(1).unwrap().total.get(4), FixedU128::zero());
+
+		assert_ok!(Compute::set_pool_max_metric(RuntimeOrigin::root(), 1, None));
+		assert!(MetricPoolMaxMetrics::<Test>::get().is_empty());
 	});
 }
 

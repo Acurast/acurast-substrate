@@ -2,7 +2,8 @@
 use crate::benchmarking::BenchmarkHelper;
 use crate::{AttestationChain, JobRegistration, Script, SerialNumber};
 use acurast_common::{
-	AllowedSources, AttestationValidator, JobModules, ProcessorInfoProvider, Schedule, CU32,
+	AllowedSources, AttestationValidator, JobModules, OnProcessorInvalidated,
+	ProcessorInfoProvider, Schedule, CU32,
 };
 #[cfg(feature = "runtime-benchmarks")]
 use frame_support::traits::fungible;
@@ -228,7 +229,7 @@ thread_local! {
 
 /// Records invalidated processors; reports nothing removed, like `()`.
 pub struct RecordInvalidated;
-impl acurast_common::OnProcessorInvalidated<AccountId> for RecordInvalidated {
+impl OnProcessorInvalidated<AccountId> for RecordInvalidated {
 	fn processor_invalidated(processor: &AccountId) -> bool {
 		INVALIDATED.with(|invalidated| invalidated.borrow_mut().push(processor.clone()));
 		false

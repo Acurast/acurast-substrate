@@ -512,13 +512,12 @@ pub mod pallet {
 		) -> DispatchResultWithPostInfo {
 			ensure_signed(origin)?;
 
-			let attested = <StoredAttestation<T>>::contains_key(&processor);
 			ensure!(
 				!T::ProcessorInfoProvider::has_manager(&processor)
 					|| ensure_source_verified::<T>(&processor).is_err(),
 				Error::<T>::ProcessorStillValid
 			);
-			Self::remove_attestation(&processor);
+			let attested = Self::remove_attestation(&processor);
 			let data_removed = T::OnProcessorInvalidated::processor_invalidated(&processor);
 			ensure!(attested || data_removed, Error::<T>::NothingToCleanUp);
 

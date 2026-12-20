@@ -25,16 +25,18 @@ use crate::{
 };
 
 impl<T: Config> Pallet<T> {
-	/// Removes the stored attestation of `processor` and the binding of its RKP device certificate.
-	pub(crate) fn remove_attestation(processor: &T::AccountId) {
+	/// Removes the stored attestation of `processor` and the binding of its RKP device certificate; returns whether
+	/// there was one.
+	pub(crate) fn remove_attestation(processor: &T::AccountId) -> bool {
 		let Some(attestation) = <StoredAttestation<T>>::take(processor) else {
-			return;
+			return false;
 		};
 		if let Some(cert_id) = rkp_cert_id(&attestation) {
 			if <RkpCertificateProcessor<T>>::get(cert_id).as_ref() == Some(processor) {
 				<RkpCertificateProcessor<T>>::remove(cert_id);
 			}
 		}
+		true
 	}
 
 	/// Get and update the next job identifier in the sequence.

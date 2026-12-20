@@ -1,11 +1,15 @@
 #[cfg(feature = "runtime-benchmarks")]
 use crate::benchmarking::BenchmarkHelper;
 use crate::{AttestationChain, JobRegistration, Script, SerialNumber};
-use acurast_common::{AllowedSources, JobModules, ProcessorInfoProvider, Schedule, CU32};
+use acurast_common::{
+	AllowedSources, AttestationValidator, JobModules, ProcessorInfoProvider, Schedule, CU32,
+};
 #[cfg(feature = "runtime-benchmarks")]
 use frame_support::traits::fungible;
 use frame_support::{
-	derive_impl, parameter_types,
+	derive_impl,
+	dispatch::DispatchResult,
+	parameter_types,
 	traits::{ConstU16, ConstU32, ConstU64},
 	PalletId,
 };
@@ -229,6 +233,15 @@ impl acurast_common::OnProcessorInvalidated<AccountId> for RecordInvalidated {
 		INVALIDATED.with(|invalidated| invalidated.borrow_mut().push(processor.clone()));
 		false
 	}
+}
+
+/// Stores the attestation of `processor` under the manager [MockProcessorInfoProvider] reports, as onboarding does.
+pub fn submit_attestation(
+	processor: AccountId,
+	attestation_chain: AttestationChain,
+) -> DispatchResult {
+	let manager = MockProcessorInfoProvider::manager(&processor);
+	Acurast::validate_and_store(attestation_chain, processor, manager.as_ref())
 }
 
 pub fn invalidated() -> Vec<AccountId> {

@@ -107,7 +107,7 @@ pub mod pallet {
 		type EnvKeyMaxSize: Get<u32> + ParameterBound;
 		#[pallet::constant]
 		type EnvValueMaxSize: Get<u32> + ParameterBound;
-		/// Barrier for submit_attestation extrinsic call.
+		/// Barrier for submitted attestations.
 		type KeyAttestationBarrier: KeyAttestationBarrier<Self>;
 		/// Timestamp
 		type UnixTime: UnixTime;
@@ -258,7 +258,7 @@ pub mod pallet {
 		InvalidScriptValue,
 		/// The provided attestation could not be parsed or is invalid.
 		AttestationUsageExpired,
-		/// The certificate chain provided in the submit_attestation call is not long enough.
+		/// The provided certificate chain is not long enough.
 		CertificateChainTooShort,
 		/// The submitted attestation root certificate is not valid.
 		RootCertificateValidationFailed,
@@ -308,6 +308,8 @@ pub mod pallet {
 		InvalidOsVersion,
 		/// The attested OS security patch level is denied.
 		OsPatchLevelDenied,
+		/// Attestations can only be submitted through onboarding.
+		SubmitAttestationDisabled,
 	}
 
 	#[pallet::call]
@@ -405,25 +407,15 @@ pub mod pallet {
 			Ok(().into())
 		}
 
-		/// Submits an attestation given a valid certificate chain.
-		///
-		/// - As input a list of binary certificates is expected.
-		/// - The list must be ordered, starting from one of the known [trusted root certificates](https://developer.android.com/training/articles/security-key-attestation#root_certificate).
-		/// - If the represented chain is valid, the [Attestation] details are stored. An existing attestion for signing account gets overwritten.
-		///
-		/// Revocation: Each atttestation is stored with the unique IDs of the certificates on the chain proofing the attestation's validity.
+		/// Disabled: attestations are only stored through onboarding, which requires an unpaired processor.
 		#[pallet::call_index(5)]
-		#[pallet::weight(< T as Config >::WeightInfo::submit_attestation())]
+		#[pallet::weight(T::DbWeight::get().reads(1))]
 		pub fn submit_attestation(
 			origin: OriginFor<T>,
-			attestation_chain: AttestationChain,
+			_attestation_chain: AttestationChain,
 		) -> DispatchResultWithPostInfo {
-			let who = ensure_signed(origin)?;
-
-			let manager = T::ProcessorInfoProvider::manager(&who);
-			Self::validate_and_store(attestation_chain, who, manager.as_ref())?;
-
-			Ok(().into())
+			let _ = ensure_signed(origin)?;
+			Err(Error::<T>::SubmitAttestationDisabled.into())
 		}
 
 		/// Updates the certificate revocation list by adding or removing a revoked certificate serial number. Attestations signed

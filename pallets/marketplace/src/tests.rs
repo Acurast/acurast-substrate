@@ -25,7 +25,9 @@ use crate::{
 	FeeManager, JobRequirements, JobStatus, Match, PlannedExecution, PlannedExecutions, PubKeys,
 	RegistrationExtra, Runtime, SLA,
 };
-use acurast_common::{AdvertisementHandler, IsFundableCall, JobModule, OnProcessorUnpaired};
+use acurast_common::{
+	AdvertisementHandler, AttestationValidator, IsFundableCall, JobModule, OnProcessorUnpaired,
+};
 
 /// Job is not assigned and gets deregistered successfully.
 #[test]
@@ -975,10 +977,7 @@ fn test_match() {
 		later(now);
 
 		let chain = attestation_chain();
-		assert_ok!(Acurast::submit_attestation(
-			RuntimeOrigin::signed(processor_account_id()),
-			chain.clone()
-		));
+		assert_ok!(Acurast::validate_and_store(chain.clone(), processor_account_id(), None));
 		assert_ok!(validate_and_extract_attestation::<Test>(&processor_account_id(), &chain));
 
 		assert_ok!(AcurastMarketplace::advertise(
@@ -1304,9 +1303,10 @@ fn test_multi_assignments() {
 		let _attestations: Vec<Attestation> = processors
 			.iter()
 			.map(|(processor, attestation_chain)| {
-				assert_ok!(Acurast::submit_attestation(
-					RuntimeOrigin::signed(processor.clone()),
-					attestation_chain.clone()
+				assert_ok!(Acurast::validate_and_store(
+					attestation_chain.clone(),
+					processor.clone(),
+					None
 				));
 				let attestation =
 					validate_and_extract_attestation::<Test>(processor, attestation_chain).unwrap();

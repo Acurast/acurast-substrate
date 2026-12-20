@@ -252,17 +252,6 @@ mod benchmarks {
 	}
 
 	#[benchmark]
-	fn submit_attestation() {
-		let (processor_account, attestation_chain) = setup_rkp_takeover::<T>();
-
-		#[extrinsic_call]
-		_(RawOrigin::Signed(processor_account.clone()), attestation_chain);
-
-		assert!(<StoredAttestation<T>>::get(account::<T::AccountId>("bound", 0, SEED)).is_none());
-		assert_last_event::<T>(Event::AttestationStoredV2(processor_account).into());
-	}
-
-	#[benchmark]
 	fn update_certificate_revocation_list(
 		x: Linear<1, { T::MaxCertificateRevocationListUpdates::get() }>,
 	) {

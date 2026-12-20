@@ -784,12 +784,13 @@ fn test_validate_processor() {
 			))
 		);
 
+		// paired and without attestation: no longer valid, but nothing left to clean up
 		assert_err!(
 			Acurast::validate_processor(
 				RuntimeOrigin::signed(alice_account_id()),
 				processor_account_id()
 			),
-			Error::<Test>::ProcessorStillValid
+			Error::<Test>::NothingToCleanUp
 		);
 	});
 }

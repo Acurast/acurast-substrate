@@ -508,7 +508,7 @@ pub mod pallet {
 			Ok(().into())
 		}
 
-		/// Removes the stale data of `processor` if it is unpaired or its stored attestation is no longer valid.
+		/// Removes the stale data of `processor` if it is unpaired or has no valid attestation.
 		/// The pairing itself is kept. Free of charge if anything was removed.
 		#[pallet::call_index(11)]
 		#[pallet::weight(<T as Config>::WeightInfo::validate_processor())]
@@ -521,7 +521,7 @@ pub mod pallet {
 			let attested = <StoredAttestation<T>>::contains_key(&processor);
 			ensure!(
 				!T::ProcessorInfoProvider::has_manager(&processor)
-					|| (attested && ensure_source_verified::<T>(&processor).is_err()),
+					|| ensure_source_verified::<T>(&processor).is_err(),
 				Error::<T>::ProcessorStillValid
 			);
 			Self::remove_attestation(&processor);

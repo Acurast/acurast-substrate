@@ -310,6 +310,8 @@ pub mod pallet {
 		OsPatchLevelDenied,
 		/// Attestations can only be submitted through onboarding.
 		SubmitAttestationDisabled,
+		/// The RKP provisioning info reports a verified boot state other than green.
+		AttestationBootStateNotGreen,
 	}
 
 	#[pallet::call]

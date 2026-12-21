@@ -778,7 +778,7 @@ fn test_validate_processor_cleans_legacy_unpaired_processor() {
 }
 
 #[test]
-fn test_validate_processor_rejects_paired_processor_without_attestation() {
+fn test_validate_processor_accepts_paired_processor_without_attestation() {
 	ExtBuilder.build().execute_with(|| {
 		let (manager_account, processor_account) = paired_manager_processor();
 		assert_ok!(AcurastProcessorManager::heartbeat_with_version(
@@ -787,13 +787,15 @@ fn test_validate_processor_rejects_paired_processor_without_attestation() {
 		));
 		pallet_acurast::StoredAttestation::<Test>::remove(&processor_account);
 
+		// the mock only cleans up data of unpaired processors, the runtime also the compute and marketplace data
 		assert_err!(
 			Acurast::validate_processor(
 				RuntimeOrigin::signed(manager_account),
 				processor_account.clone()
 			),
-			pallet_acurast::Error::<Test>::ProcessorStillValid
+			pallet_acurast::Error::<Test>::NothingToCleanUp
 		);
+		assert!(AcurastProcessorManager::manager_id_for_processor(&processor_account).is_some());
 		assert!(AcurastProcessorManager::processor_last_seen(&processor_account).is_some());
 	});
 }

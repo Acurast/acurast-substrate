@@ -37,6 +37,7 @@ pub(crate) fn validate_and_extract_attestation_with_rkp_cert<T: Config>(
 				ValidationError::TooManyCertificatesIssued => {
 					Error::<T>::AttestationTooManyCertificatesIssued
 				},
+				ValidationError::BootStateNotGreen => Error::<T>::AttestationBootStateNotGreen,
 				ValidationError::ExtractAttestation => Error::<T>::AttestationExtractionFailed,
 				_ => Error::<T>::CertificateChainValidationFailed,
 			},

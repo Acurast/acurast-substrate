@@ -75,6 +75,8 @@ pub enum ValidationError {
 	TooManyCertificatesIssued,
 	/// The leaf's verified boot hash does not match the vbmeta digest in the RKP provisioning info, or either is missing.
 	VerifiedBootHashMismatch,
+	/// The RKP provisioning info reports a verified boot state other than green.
+	BootStateNotGreen,
 	/// The attestation could not be extracted from the leaf certificate.
 	ExtractAttestation,
 	/// The key's security levels disagree, are software, or do not match what the chain claims.

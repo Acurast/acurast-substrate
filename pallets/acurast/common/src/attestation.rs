@@ -750,8 +750,8 @@ fn verified_boot_hash<'a>(key_description: &KeyDescription<'a>) -> Option<&'a [u
 		.and_then(|rot| rot.verified_boot_hash)
 }
 
-/// Ensures the RKP provisioning info approves the build, reports few certificates issued and stamps the vbmeta digest
-/// the leaf reports as `verified_boot_hash`.
+/// Ensures the RKP provisioning info approves the build, reports few certificates issued, reports no boot state other
+/// than green and stamps the vbmeta digest the leaf reports as `verified_boot_hash`.
 fn ensure_provisioning_info_accepted(
 	info: &[u8],
 	verified_boot_hash: Option<&[u8]>,
@@ -762,6 +762,9 @@ fn ensure_provisioning_info_accepted(
 	}
 	if info.certificates_issued.is_none_or(|issued| issued >= MAX_CERTIFICATES_ISSUED) {
 		return Err(ValidationError::TooManyCertificatesIssued);
+	}
+	if info.boot_state.is_some_and(|state| state != Some(b"green".as_slice())) {
+		return Err(ValidationError::BootStateNotGreen);
 	}
 	let vbmeta_digest = info
 		.vbmeta_digest
@@ -783,6 +786,8 @@ struct ProvisioningInfo<'a> {
 	approval_status: Option<&'a [u8]>,
 	/// Field 5.2: hex text of the device's vbmeta digest, stamped for approved builds.
 	vbmeta_digest: Option<&'a [u8]>,
+	/// Field 8: the device's verified boot state; outer `None` if absent, inner `None` if not text.
+	boot_state: Option<Option<&'a [u8]>>,
 }
 
 const CBOR_UNSIGNED: u8 = 0;
@@ -811,6 +816,7 @@ impl<'a> ProvisioningInfo<'a> {
 			certificates_issued: cbor_map_get(data, 0, 1).and_then(unsigned),
 			approval_status: build(1).and_then(text),
 			vbmeta_digest: build(2).and_then(text),
+			boot_state: cbor_map_get(data, 0, 8).map(text),
 		})
 	}
 }
@@ -2061,6 +2067,20 @@ mod android_chain_tests {
 		assert_eq!(is_rkp(&chain, 1_789_406_952_000), Err(ValidationError::BuildNotApproved));
 	}
 
+	/// A mainnet onboarding whose RKP provisioning info reports the verified boot state green.
+	#[test]
+	fn green_boot_state_is_accepted() {
+		let chain = chain(include_str!("./__test_chains__/boot_state_green.txt"));
+		assert_eq!(is_rkp(&chain, 1_797_789_504_000), Ok(true));
+	}
+
+	/// A mainnet onboarding whose RKP provisioning info reports the verified boot state orange.
+	#[test]
+	fn orange_boot_state_is_rejected() {
+		let chain = chain(include_str!("./__test_chains__/boot_state_orange.txt"));
+		assert_eq!(is_rkp(&chain, 1_797_645_072_000), Err(ValidationError::BootStateNotGreen));
+	}
+
 	#[test]
 	fn too_many_certificates_issued_is_rejected() {
 		let chain = chain(include_str!("./__test_chains__/high_velocity.txt"));
@@ -2131,8 +2151,43 @@ mod android_chain_tests {
 				certificates_issued: Some(64),
 				approval_status: Some(b"APPROVED".as_slice()),
 				vbmeta_digest: Some(b"00ff".as_slice()),
+				boot_state: None,
 			})
 		);
+	}
+
+	#[test]
+	fn boot_state_must_be_green() {
+		// {1: 64, 5: {1: "APPROVED", 2: "00ff"}}, followed by 8: <boot state> where present
+		let info = |boot_state: &[u8]| {
+			let mut info =
+				hex_literal::hex!("a3011840" "05a20168415050524f564544" "026430306666" "08")
+					.to_vec();
+			info.extend_from_slice(boot_state);
+			info
+		};
+		let without = hex_literal::hex!("a2011840" "05a20168415050524f564544" "026430306666");
+		assert_eq!(ensure_provisioning_info_accepted(&without, Some(&[0x00, 0xff])), Ok(()));
+		// "green"
+		assert_eq!(
+			ensure_provisioning_info_accepted(
+				&info(&hex_literal::hex!("65677265656e")),
+				Some(&[0x00, 0xff])
+			),
+			Ok(())
+		);
+		// "yellow", "orange", the unsigned 1 and the bytes h'677265656e'
+		for boot_state in [
+			hex_literal::hex!("6679656c6c6f77").as_slice(),
+			hex_literal::hex!("666f72616e6765").as_slice(),
+			hex_literal::hex!("01").as_slice(),
+			hex_literal::hex!("45677265656e").as_slice(),
+		] {
+			assert_eq!(
+				ensure_provisioning_info_accepted(&info(boot_state), Some(&[0x00, 0xff])),
+				Err(ValidationError::BootStateNotGreen)
+			);
+		}
 	}
 
 	#[test]

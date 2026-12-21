@@ -47,7 +47,6 @@ pallet_acurast, register
 pallet_acurast, deregister
 pallet_acurast, update_allowed_sources
 pallet_acurast, fulfill
-pallet_acurast, submit_attestation
 pallet_acurast, update_certificate_revocation_list
 pallet_acurast_marketplace, advertise
 pallet_acurast_marketplace, delete_advertisement

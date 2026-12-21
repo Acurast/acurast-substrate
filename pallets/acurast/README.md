@@ -31,7 +31,7 @@ Allows to update the list of allowed sources for a previously registered job.
 
 ### submitAttestation
 
-Allows an Acurast Processor to submit a key attestation proving its integrity. The extrinsic parameter is a valid attestation certificate chain.
+Disabled: always fails with `SubmitAttestationDisabled`. Attestations are stored through the processor manager's `onboard`.
 
 ### updateCertificateRevocationList
 

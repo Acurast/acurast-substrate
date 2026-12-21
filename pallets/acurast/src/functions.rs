@@ -11,7 +11,7 @@ use sp_std::prelude::*;
 use acurast_common::{
 	is_valid_script, Attestation, AttestationChain, AttestationSecurityLevel, AttestationValidator,
 	CertId, EnsureAttested, JobId, JobIdSequence, Metrics, MinMetric, MinMetrics,
-	OnProcessorUnpaired,
+	OnProcessorInvalidated, OnProcessorUnpaired,
 };
 
 use crate::{
@@ -26,16 +26,18 @@ use crate::{
 };
 
 impl<T: Config> Pallet<T> {
-	/// Removes the stored attestation of `processor` and the binding of its RKP device certificate.
-	pub(crate) fn remove_attestation(processor: &T::AccountId) {
+	/// Removes the stored attestation of `processor` and the binding of its RKP device certificate; returns whether
+	/// there was one.
+	pub(crate) fn remove_attestation(processor: &T::AccountId) -> bool {
 		let Some(attestation) = <StoredAttestation<T>>::take(processor) else {
-			return;
+			return false;
 		};
 		if let Some(cert_id) = rkp_cert_id(&attestation) {
 			if <RkpCertificateProcessor<T>>::get(cert_id).as_ref() == Some(processor) {
 				<RkpCertificateProcessor<T>>::remove(cert_id);
 			}
 		}
+		true
 	}
 
 	/// Get and update the next job identifier in the sequence.
@@ -188,7 +190,8 @@ impl<T: Config> AttestationValidator<T::AccountId> for Pallet<T> {
 	}
 
 	/// Validates and stores the attestation. A processor still attested under the same RKP device certificate
-	/// loses its attestation; [Self::validate] ensures it is unpaired or paired with `manager`.
+	/// loses its attestation and its data in other pallets, as in [Pallet::validate_processor], so it starts over
+	/// with a new warmup; [Self::validate] ensures it is unpaired or paired with `manager`.
 	fn validate_and_store(
 		attestation_chain: AttestationChain,
 		account: T::AccountId,
@@ -201,6 +204,7 @@ impl<T: Config> AttestationValidator<T::AccountId> for Pallet<T> {
 			if let Some(bound) = <RkpCertificateProcessor<T>>::get(&cert_id) {
 				if bound != account && holds_rkp_certificate::<T>(&bound, &cert_id) {
 					Self::remove_attestation(&bound);
+					T::OnProcessorInvalidated::processor_invalidated(&bound);
 					Self::deposit_event(Event::ProcessorAttestationReplaced(
 						bound,
 						account.clone(),

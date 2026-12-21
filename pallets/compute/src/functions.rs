@@ -18,10 +18,11 @@ use crate::{
 	BalanceFor, BlockAuthorProvider, CollatorRewards, CommitMetricsInfo, Commitments,
 	ComputeBasedRewards, Config, CurrentCycle, CycleFor, EpochOf, Error, InflationEnabled,
 	InflationInfo, InflationInfoFor, LastMetricPoolId, Metric, MetricCommit, MetricPool,
-	MetricPoolConfigValues, MetricPoolFor, MetricPoolLookup, MetricPoolName, MetricPoolUpdateInfo,
-	MetricPools, Metrics, MetricsEpochSum, NextCommitmentId, Pallet, ProcessorState,
-	ProcessorStateFor, ProcessorStatus, Processors, ProvisionalBuffer, RewardBudget,
-	RewardContributionProvider, RewardInfo, SlidingBuffer, StakeBasedRewards, PER_TOKEN_DECIMALS,
+	MetricPoolConfigValues, MetricPoolFor, MetricPoolLookup, MetricPoolMaxMetrics, MetricPoolName,
+	MetricPoolUpdateInfo, MetricPools, Metrics, MetricsEpochSum, NextCommitmentId, Pallet,
+	ProcessorState, ProcessorStateFor, ProcessorStatus, Processors, ProvisionalBuffer,
+	RewardBudget, RewardContributionProvider, RewardInfo, SlidingBuffer, StakeBasedRewards,
+	PER_TOKEN_DECIMALS,
 };
 
 impl<T: Config<I>, I: 'static> Pallet<T, I> {
@@ -488,10 +489,7 @@ where
 			if !pool_ids.contains(pool_id) {
 				continue;
 			}
-			let Some(metric) = FixedU128::checked_from_rational(
-				*numerator,
-				if denominator.is_zero() { One::one() } else { *denominator },
-			) else {
+			let Some(metric) = Self::metric_from_input(*numerator, *denominator) else {
 				continue;
 			};
 			let maybe_current_metric = Metrics::<T, I>::get(processor, pool_id);
@@ -544,8 +542,12 @@ where
 		let epoch = cycle.epoch;
 
 		let mut to_update: Vec<(PoolId, MetricCommit<_>)> = vec![];
+		let maxima = <MetricPoolMaxMetrics<T, I>>::get();
 		for (pool_id, metric) in Metrics::<T, I>::iter_prefix(processor) {
-			if epoch > metric.epoch && epoch - metric.epoch < T::MetricValidity::get() {
+			if epoch > metric.epoch
+				&& epoch - metric.epoch < T::MetricValidity::get()
+				&& !Self::exceeds_pool_max_metric(&maxima, pool_id, metric.metric)
+			{
 				to_update.push((pool_id, metric));
 			}
 		}
@@ -643,7 +645,21 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 }
 
 impl<T: Config<I>, I: 'static> Pallet<T, I> {
-	/// Removes the processor's state and up to `MaxPools` metrics.
+	pub(crate) fn metric_from_input(numerator: u128, denominator: u128) -> Option<Metric> {
+		FixedU128::checked_from_rational(
+			numerator,
+			if denominator.is_zero() { One::one() } else { denominator },
+		)
+	}
+
+	pub(crate) fn exceeds_pool_max_metric(
+		maxima: &[(PoolId, Metric)],
+		pool_id: PoolId,
+		metric: Metric,
+	) -> bool {
+		maxima.iter().any(|(id, max)| *id == pool_id && metric > *max)
+	}
+
 	fn clear_processor(processor: &T::AccountId) -> bool {
 		let removed = <Processors<T, I>>::take(processor).is_some();
 		let metrics =

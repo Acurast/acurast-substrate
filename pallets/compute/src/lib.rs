@@ -10,6 +10,7 @@ pub use types::*;
 mod datastructures;
 mod functions;
 mod hooks;
+pub mod migration;
 mod staking;
 mod traits;
 mod types;
@@ -234,6 +235,11 @@ pub mod pallet {
 	pub(super) type Metrics<T: Config<I>, I: 'static = ()> =
 		StorageDoubleMap<_, Twox64Concat, T::AccountId, Identity, PoolId, MetricCommitFor<T>>;
 
+	/// The highest metric a processor can commit per pool; a heartbeat metric above it is ignored.
+	#[pallet::storage]
+	pub type MetricPoolMaxMetrics<T: Config<I>, I: 'static = ()> =
+		StorageValue<_, BoundedVec<(PoolId, Metric), T::MaxPools>, ValueQuery>;
+
 	/// The pool members, active and in warmup status.
 	#[pallet::storage]
 	#[pallet::getter(fn metric_pool_lookup)]
@@ -367,7 +373,7 @@ pub mod pallet {
 	#[pallet::storage]
 	pub type InflationEnabled<T: Config<I>, I: 'static = ()> = StorageValue<_, bool, ValueQuery>;
 
-	pub(crate) const STORAGE_VERSION: StorageVersion = StorageVersion::new(11);
+	pub(crate) const STORAGE_VERSION: StorageVersion = StorageVersion::new(12);
 
 	#[pallet::pallet]
 	#[pallet::storage_version(STORAGE_VERSION)]
@@ -426,6 +432,8 @@ pub mod pallet {
 		InflationEnabled,
 		/// A delegation was ended and its stake restaked into the delegator's own commitment. [delegator, old_commitment_id, commitment_id, amount]
 		DelegationStaked(T::AccountId, T::CommitmentId, T::CommitmentId, BalanceFor<T, I>),
+		/// A pool's maximum metric was set or removed. [pool_id, max_metric]
+		PoolMaxMetricUpdated(PoolId, Option<Metric>),
 	}
 
 	// Errors inform users that something went wrong.
@@ -498,6 +506,8 @@ pub mod pallet {
 		/// Restaking a delegation into the own commitment requires the commitment's cooldown period to
 		/// cover at least what remains of the delegation's cooldown, so the stake is not unlocked earlier.
 		CooldownPeriodBelowRemainingDelegationCooldown,
+		/// A heartbeat metric exceeds the maximum of its pool.
+		MetricAboveMaximum,
 	}
 
 	#[pallet::hooks]
@@ -1289,6 +1299,32 @@ pub mod pallet {
 			Self::deposit_event(Event::<T, I>::StakedMore(commitment_id));
 
 			Ok(().into())
+		}
+
+		/// Sets the highest metric a processor can commit to a pool, or removes the bound with `None`.
+		#[pallet::call_index(27)]
+		#[pallet::weight(T::WeightInfo::set_pool_max_metric())]
+		pub fn set_pool_max_metric(
+			origin: OriginFor<T>,
+			pool_id: PoolId,
+			max_metric: Option<Metric>,
+		) -> DispatchResultWithPostInfo {
+			T::CreateModifyPoolOrigin::ensure_origin(origin)?;
+			ensure!(<MetricPools<T, I>>::contains_key(pool_id), Error::<T, I>::PoolNotFound);
+
+			<MetricPoolMaxMetrics<T, I>>::try_mutate(|maxima| {
+				maxima.retain(|(id, _)| *id != pool_id);
+				match max_metric {
+					// cannot fail: one entry per existing pool, and there are at most `MaxPools`
+					Some(max) => {
+						maxima.try_push((pool_id, max)).map_err(|_| Error::<T, I>::CannotCreatePool)
+					},
+					None => Ok(()),
+				}
+			})?;
+			Self::deposit_event(Event::<T, I>::PoolMaxMetricUpdated(pool_id, max_metric));
+
+			Ok(Pays::No.into())
 		}
 	}
 }

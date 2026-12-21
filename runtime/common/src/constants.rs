@@ -1,4 +1,7 @@
 use frame_support::{parameter_types, PalletId};
+use pallet_acurast_compute::MetricPoolName;
+use sp_runtime::{FixedPointNumber, FixedU128};
+use sp_std::prelude::*;
 
 use crate::types::{Balance, BlockNumber};
 
@@ -39,4 +42,10 @@ pub const RELAY_CHAIN_SLOT_DURATION_MILLIS: u32 = 6000;
 parameter_types! {
 	pub const MainnetTokenConversionPalletId: PalletId = PalletId(*b"tcmaipid");
 	pub const CanaryTokenConversionPalletId: PalletId = PalletId(*b"tccanpid");
+	pub PoolMaxMetrics: Vec<(MetricPoolName, FixedU128)> = vec![
+		(*b"v1_cpu_single_core______", FixedU128::saturating_from_integer(600_000_000u128)),
+		(*b"v1_cpu_multi_core_______", FixedU128::saturating_from_integer(140_000_000u128)),
+		(*b"v1_ram_total____________", FixedU128::saturating_from_integer(32u128 << 30)),
+		(*b"v1_storage_avail________", FixedU128::saturating_from_integer(3_800_000_000_000u128)),
+	];
 }

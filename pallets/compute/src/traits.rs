@@ -33,6 +33,7 @@ pub trait WeightInfo {
 	fn compound_delegation() -> Weight;
 	fn compound_stake() -> Weight;
 	fn enable_inflation() -> Weight;
+	fn set_pool_max_metric() -> Weight;
 }
 
 impl WeightInfo for () {
@@ -129,6 +130,10 @@ impl WeightInfo for () {
 	}
 
 	fn enable_inflation() -> Weight {
+		Weight::from_parts(10_000, 0)
+	}
+
+	fn set_pool_max_metric() -> Weight {
 		Weight::from_parts(10_000, 0)
 	}
 }

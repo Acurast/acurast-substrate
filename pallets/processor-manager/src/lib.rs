@@ -491,6 +491,7 @@ pub mod pallet {
 		) -> DispatchResultWithPostInfo {
 			let who = ensure_signed(origin)?;
 			_ = Self::manager_id_for_processor(&who).ok_or(Error::<T>::ProcessorHasNoManager)?;
+			T::ComputeHooks::ensure_within_maximum(metrics.as_ref())?;
 
 			Ok(Some(Self::do_heartbeat(&who, version, &metrics)).into())
 		}

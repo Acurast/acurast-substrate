@@ -14,12 +14,13 @@ use sp_std::prelude::*;
 use acurast_runtime_common::{
 	check_nonce::CheckNonce,
 	constants::{
-		BLOCK_PROCESSING_VELOCITY, MILLIUNIT, RELAY_CHAIN_SLOT_DURATION_MILLIS,
+		PoolMaxMetrics, BLOCK_PROCESSING_VELOCITY, MILLIUNIT, RELAY_CHAIN_SLOT_DURATION_MILLIS,
 		UNINCLUDED_SEGMENT_CAPACITY,
 	},
 	opaque,
 	types::{AccountId, Address, Balance, CouncilFourSeventh, IsFundable, Signature},
 };
+use pallet_acurast_compute::migration::V12 as ComputeV12;
 use pallet_acurast_processor_manager::onboarding::Onboarding;
 
 use crate::{
@@ -150,7 +151,7 @@ pub type CheckedExtrinsic =
 	generic::CheckedExtrinsic<AccountId, RuntimeCall, TransactionExtensionV0>;
 
 /// Runtime migrations executed once on the next runtime upgrade.
-pub type Migrations = ();
+pub type Migrations = (ComputeV12<Runtime, (), PoolMaxMetrics>,);
 
 /// Executive: handles dispatch to the various modules.
 pub type Executive = frame_executive::Executive<

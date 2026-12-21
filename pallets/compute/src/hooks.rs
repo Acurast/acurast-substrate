@@ -1,4 +1,7 @@
-use frame_support::traits::{Currency, ExistenceRequirement, IsType};
+use frame_support::{
+	pallet_prelude::DispatchResult,
+	traits::{Currency, ExistenceRequirement, IsType},
+};
 use sp_runtime::traits::{One, Saturating, Zero};
 use sp_std::prelude::*;
 
@@ -44,5 +47,20 @@ impl<T: Config<I>, I: 'static> ComputeHooks<T::AccountId, T::ManagerId, BalanceF
 		}
 
 		info
+	}
+
+	fn ensure_within_maximum(metrics: &[MetricInput]) -> DispatchResult {
+		if metrics.is_empty() {
+			return Ok(());
+		}
+		let maxima = <MetricPoolMaxMetrics<T, I>>::get();
+		for (pool_id, numerator, denominator) in metrics {
+			if Self::metric_from_input(*numerator, *denominator)
+				.is_some_and(|metric| Self::exceeds_pool_max_metric(&maxima, *pool_id, metric))
+			{
+				return Err(Error::<T, I>::MetricAboveMaximum.into());
+			}
+		}
+		Ok(())
 	}
 }

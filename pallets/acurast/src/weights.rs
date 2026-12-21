@@ -104,22 +104,6 @@ impl<T: frame_system::Config> crate::WeightInfo for WeightInfo<T> {
 			.saturating_add(T::DbWeight::get().reads(2))
 			.saturating_add(T::DbWeight::get().writes(1))
 	}
-	/// Storage: Timestamp Now (r:1 w:0)
-	/// Proof: Timestamp Now (max_values: Some(1), max_size: Some(8), added: 503, mode: MaxEncodedLen)
-	/// Storage: Acurast StoredRevokedCertificate (r:4 w:0)
-	/// Proof: Acurast StoredRevokedCertificate (max_values: None, max_size: Some(37), added: 2512, mode: MaxEncodedLen)
-	/// Storage: Acurast StoredAttestation (r:0 w:1)
-	/// Proof: Acurast StoredAttestation (max_values: None, max_size: Some(11622), added: 14097, mode: MaxEncodedLen)
-	fn submit_attestation() -> Weight {
-		// Proof Size summary in bytes:
-		//  Measured:  `250`
-		//  Estimated: `12531`
-		// Minimum execution time: 9_665_000_000 picoseconds.
-		Weight::from_parts(9_709_000_000, 0)
-			.saturating_add(Weight::from_parts(0, 12531))
-			.saturating_add(T::DbWeight::get().reads(5))
-			.saturating_add(T::DbWeight::get().writes(1))
-	}
 	/// Storage: Acurast Revokers (r:1 w:0)
 	/// Proof: Acurast Revokers (max_values: None, max_size: Some(48), added: 2523, mode: MaxEncodedLen)
 	/// Storage: Acurast StoredRevokedCertificate (r:0 w:10)

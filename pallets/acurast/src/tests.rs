@@ -316,14 +316,26 @@ fn test_update_allowed_sources_failure() {
 }
 
 #[test]
+fn test_submit_attestation_extrinsic_is_disabled() {
+	ExtBuilder.build().execute_with(|| {
+		let _ = Timestamp::set(RuntimeOrigin::none(), 1657363915001);
+		assert_err!(
+			Acurast::submit_attestation(
+				RuntimeOrigin::signed(processor_account_id()),
+				attestation_chain()
+			),
+			Error::<Test>::SubmitAttestationDisabled
+		);
+		assert_eq!(None, Acurast::stored_attestation(processor_account_id()));
+	});
+}
+
+#[test]
 fn test_submit_attestation() {
 	ExtBuilder.build().execute_with(|| {
 		let chain = attestation_chain();
 		let _ = Timestamp::set(RuntimeOrigin::none(), 1657363915001);
-		assert_ok!(Acurast::submit_attestation(
-			RuntimeOrigin::signed(processor_account_id()),
-			chain.clone()
-		));
+		assert_ok!(submit_attestation(processor_account_id(), chain.clone()));
 
 		let attestation =
 			validate_and_extract_attestation::<Test>(&processor_account_id(), &chain).unwrap();
@@ -353,8 +365,8 @@ fn test_submit_attestation_parse_issuer_name() {
 
         let account_id: AccountId32 = hex!("6c0711dba61c0c7f4a124d85384471b98ce9e28e2a6f7e567c4408f3ab77de09").into();
         let _ = Timestamp::set(RuntimeOrigin::none(), 1_700_000_000_000);
-        assert_ok!(Acurast::submit_attestation(
-            RuntimeOrigin::signed(account_id.clone()),
+        assert_ok!(submit_attestation(
+            account_id.clone(),
             chain.clone()
         ));
 
@@ -368,10 +380,7 @@ fn test_submit_attestation_failure_1() {
 		let chain = invalid_attestation_chain_1();
 
 		assert_err!(
-			Acurast::submit_attestation(
-				RuntimeOrigin::signed(processor_account_id()),
-				chain.clone()
-			),
+			submit_attestation(processor_account_id(), chain.clone()),
 			Error::<Test>::CertificateChainTooShort
 		);
 
@@ -380,10 +389,7 @@ fn test_submit_attestation_failure_1() {
 		let chain = invalid_attestation_chain_2();
 
 		assert_err!(
-			Acurast::submit_attestation(
-				RuntimeOrigin::signed(processor_account_id()),
-				chain.clone()
-			),
+			submit_attestation(processor_account_id(), chain.clone()),
 			Error::<Test>::CertificateChainValidationFailed
 		);
 
@@ -392,10 +398,7 @@ fn test_submit_attestation_failure_1() {
 		let chain = invalid_attestation_chain_3();
 
 		assert_err!(
-			Acurast::submit_attestation(
-				RuntimeOrigin::signed(processor_account_id()),
-				chain.clone()
-			),
+			submit_attestation(processor_account_id(), chain.clone()),
 			Error::<Test>::CertificateChainValidationFailed
 		);
 
@@ -436,12 +439,7 @@ fn test_submit_attestation_os_version_denied() {
 				Some(threshold(version, patch_level)),
 			)
 		};
-		let submit = || {
-			Acurast::submit_attestation(
-				RuntimeOrigin::signed(processor_account_id()),
-				chain.clone(),
-			)
-		};
+		let submit = || submit_attestation(processor_account_id(), chain.clone());
 
 		assert_err!(
 			Acurast::update_denied_os_version(
@@ -490,10 +488,7 @@ fn test_submit_attestation_failure_2() {
 
 		let _ = Timestamp::set(RuntimeOrigin::none(), 1657363914000);
 		assert_err!(
-			Acurast::submit_attestation(
-				RuntimeOrigin::signed(processor_account_id()),
-				chain.clone()
-			),
+			submit_attestation(processor_account_id(), chain.clone()),
 			Error::<Test>::AttestationCertificateNotValid
 		);
 
@@ -510,10 +505,7 @@ fn test_submit_attestation_failure_3() {
 
 		let _ = Timestamp::set(RuntimeOrigin::none(), 1842739199001);
 		assert_err!(
-			Acurast::submit_attestation(
-				RuntimeOrigin::signed(processor_account_id()),
-				chain.clone()
-			),
+			submit_attestation(processor_account_id(), chain.clone()),
 			Error::<Test>::AttestationCertificateNotValid
 		);
 
@@ -704,10 +696,7 @@ fn test_update_revocation_list_submit_attestation() {
 		let chain = attestation_chain();
 		let _ = Timestamp::set(RuntimeOrigin::none(), 1657363915001);
 		assert_err!(
-			Acurast::submit_attestation(
-				RuntimeOrigin::signed(processor_account_id()),
-				chain.clone()
-			),
+			submit_attestation(processor_account_id(), chain.clone()),
 			Error::<Test>::RevokedCertificate
 		);
 
@@ -729,10 +718,7 @@ fn test_update_revocation_list_assign_job() {
 		let chain = attestation_chain();
 		let registration = job_registration(None, true);
 		let _ = Timestamp::set(RuntimeOrigin::none(), 1657363915001);
-		assert_ok!(Acurast::submit_attestation(
-			RuntimeOrigin::signed(processor_account_id()),
-			chain.clone()
-		));
+		assert_ok!(submit_attestation(processor_account_id(), chain.clone()));
 		assert_ok!(Acurast::register(
 			RuntimeOrigin::signed(bob_account_id()),
 			registration.clone()
@@ -810,10 +796,7 @@ fn test_set_environment() {
 fn test_validate_processor() {
 	ExtBuilder.build().execute_with(|| {
 		let _ = Timestamp::set(RuntimeOrigin::none(), 1657363915001);
-		assert_ok!(Acurast::submit_attestation(
-			RuntimeOrigin::signed(processor_account_id()),
-			attestation_chain()
-		));
+		assert_ok!(submit_attestation(processor_account_id(), attestation_chain()));
 
 		assert_err!(
 			Acurast::validate_processor(
@@ -845,12 +828,13 @@ fn test_validate_processor() {
 			))
 		);
 
+		// paired and without attestation: no longer valid, but nothing left to clean up
 		assert_err!(
 			Acurast::validate_processor(
 				RuntimeOrigin::signed(alice_account_id()),
 				processor_account_id()
 			),
-			Error::<Test>::ProcessorStillValid
+			Error::<Test>::NothingToCleanUp
 		);
 	});
 }
@@ -923,10 +907,7 @@ mod rkp {
 		for chain in [chain, without_root] {
 			ExtBuilder.build().execute_with(|| {
 				setup();
-				assert_ok!(Acurast::submit_attestation(
-					RuntimeOrigin::signed(account.clone()),
-					chain
-				));
+				assert_ok!(submit_attestation(account.clone(), chain));
 				let attestation = Acurast::stored_attestation(&account).unwrap();
 				assert_eq!(
 					RkpCertificateProcessor::<Test>::get(rkp_cert_id(&attestation).unwrap()),
@@ -942,8 +923,8 @@ mod rkp {
 			let _ = Timestamp::set(RuntimeOrigin::none(), 1_789_323_744_000);
 			let account: AccountId32 =
 				hex!("11ca5048308598db1754df76556509a7dc47b8b5c12d72f5be419d88a5a818ca").into();
-			assert_ok!(Acurast::submit_attestation(
-				RuntimeOrigin::signed(account.clone()),
+			assert_ok!(submit_attestation(
+				account.clone(),
 				chain(include_str!("../common/src/__test_chains__/keybox.txt"))
 			));
 			let attestation = Acurast::stored_attestation(&account).unwrap();
@@ -964,14 +945,11 @@ mod rkp {
 			manager(&other, Some(bob_account_id()));
 			manager(&account, Some(alice_account_id()));
 			assert_err!(
-				Acurast::submit_attestation(RuntimeOrigin::signed(account.clone()), chain.clone()),
+				submit_attestation(account.clone(), chain.clone()),
 				Error::<Test>::RkpCertificateInUse
 			);
 			manager(&account, None);
-			assert_err!(
-				Acurast::submit_attestation(RuntimeOrigin::signed(account), chain),
-				Error::<Test>::RkpCertificateInUse
-			);
+			assert_err!(submit_attestation(account, chain), Error::<Test>::RkpCertificateInUse);
 			assert_eq!(RkpCertificateProcessor::<Test>::get(&cert_id), Some(other.clone()));
 			assert!(StoredAttestation::<Test>::contains_key(&other));
 		});
@@ -986,12 +964,26 @@ mod rkp {
 			let cert_id = bind_to_other(&other);
 			manager(&other, Some(bob_account_id()));
 			manager(&account, Some(bob_account_id()));
-			assert_ok!(Acurast::submit_attestation(RuntimeOrigin::signed(account.clone()), chain));
+			assert_ok!(submit_attestation(account.clone(), chain));
 			assert_eq!(RkpCertificateProcessor::<Test>::get(&cert_id), Some(account.clone()));
 			assert!(!StoredAttestation::<Test>::contains_key(&other));
 			assert!(events().contains(&RuntimeEvent::Acurast(
-				crate::Event::ProcessorAttestationReplaced(other, account)
+				crate::Event::ProcessorAttestationReplaced(other.clone(), account)
 			)));
+			// the displaced processor starts over, as after validate_processor
+			assert_eq!(invalidated(), vec![other]);
+		});
+	}
+
+	#[test]
+	fn reattesting_under_the_own_rkp_certificate_does_not_invalidate() {
+		ExtBuilder.build().execute_with(|| {
+			setup();
+			let (account, chain) = genuine();
+			manager(&account, Some(bob_account_id()));
+			assert_ok!(submit_attestation(account.clone(), chain.clone()));
+			assert_ok!(submit_attestation(account, chain));
+			assert!(invalidated().is_empty());
 		});
 	}
 
@@ -1004,7 +996,7 @@ mod rkp {
 			let (cert_id, other_cert_id) = stale_bind_to_other(&other);
 			manager(&other, Some(bob_account_id()));
 			manager(&account, Some(alice_account_id()));
-			assert_ok!(Acurast::submit_attestation(RuntimeOrigin::signed(account.clone()), chain));
+			assert_ok!(submit_attestation(account.clone(), chain));
 			assert_eq!(RkpCertificateProcessor::<Test>::get(&cert_id), Some(account));
 			assert_eq!(
 				rkp_cert_id(&Acurast::stored_attestation(&other).unwrap()),
@@ -1023,7 +1015,7 @@ mod rkp {
 			let (_, other_cert_id) = stale_bind_to_other(&other);
 			manager(&other, Some(bob_account_id()));
 			manager(&account, Some(bob_account_id()));
-			assert_ok!(Acurast::submit_attestation(RuntimeOrigin::signed(account.clone()), chain));
+			assert_ok!(submit_attestation(account.clone(), chain));
 			assert_eq!(
 				rkp_cert_id(&Acurast::stored_attestation(&other).unwrap()),
 				Some(&other_cert_id)
@@ -1041,7 +1033,7 @@ mod rkp {
 			setup();
 			let (account, chain) = genuine();
 			let (cert_id, previous_cert_id) = stale_bind_to_other(&account);
-			assert_ok!(Acurast::submit_attestation(RuntimeOrigin::signed(account.clone()), chain));
+			assert_ok!(submit_attestation(account.clone(), chain));
 			assert_eq!(RkpCertificateProcessor::<Test>::get(&previous_cert_id), None);
 			assert_eq!(RkpCertificateProcessor::<Test>::get(&cert_id), Some(account));
 		});
@@ -1056,16 +1048,13 @@ mod rkp {
 			manager(&account, Some(bob_account_id()));
 
 			let cert_id = bind_to_other(&other);
-			assert_ok!(Acurast::submit_attestation(
-				RuntimeOrigin::signed(account.clone()),
-				chain.clone()
-			));
+			assert_ok!(submit_attestation(account.clone(), chain.clone()));
 			assert_eq!(RkpCertificateProcessor::<Test>::get(&cert_id), Some(account.clone()));
 
 			bind_to_other(&other);
 			StoredAttestation::<Test>::remove(&other);
 			manager(&other, Some(charlie_account_id()));
-			assert_ok!(Acurast::submit_attestation(RuntimeOrigin::signed(account.clone()), chain));
+			assert_ok!(submit_attestation(account.clone(), chain));
 			assert_eq!(RkpCertificateProcessor::<Test>::get(&cert_id), Some(account));
 		});
 	}
@@ -1075,7 +1064,7 @@ mod rkp {
 		ExtBuilder.build().execute_with(|| {
 			setup();
 			let (account, chain) = genuine();
-			assert_ok!(Acurast::submit_attestation(RuntimeOrigin::signed(account.clone()), chain));
+			assert_ok!(submit_attestation(account.clone(), chain));
 			let cert_id =
 				rkp_cert_id(&Acurast::stored_attestation(&account).unwrap()).unwrap().clone();
 			Acurast::remove_attestation(&account);
@@ -1089,8 +1078,8 @@ mod rkp {
 			let _ = Timestamp::set(RuntimeOrigin::none(), 1_789_406_952_000);
 			let account = hex!("fa7f061355d3dbfcb043a660dd3fdb3e71b8613bbe30d2e8ccbfb40f58d0442d");
 			assert_err!(
-				Acurast::submit_attestation(
-					RuntimeOrigin::signed(account.into()),
+				submit_attestation(
+					account.into(),
 					chain(include_str!("../common/src/__test_chains__/not_approved.txt"))
 				),
 				Error::<Test>::AttestationBuildNotApproved
@@ -1104,8 +1093,8 @@ mod rkp {
 			let _ = Timestamp::set(RuntimeOrigin::none(), 1_789_576_644_000);
 			let account = hex!("fa140cf55db9143de63fcb324a6a99e5f33cfaf488cad6a4287889a8fcda2d36");
 			assert_err!(
-				Acurast::submit_attestation(
-					RuntimeOrigin::signed(account.into()),
+				submit_attestation(
+					account.into(),
 					chain(include_str!("../common/src/__test_chains__/high_velocity.txt"))
 				),
 				Error::<Test>::AttestationTooManyCertificatesIssued
@@ -1119,7 +1108,7 @@ mod rkp {
 			let _ = Timestamp::set(RuntimeOrigin::none(), 1_790_403_580_000);
 			let (account, chain) = genuine();
 			assert_err!(
-				Acurast::submit_attestation(RuntimeOrigin::signed(account), chain),
+				submit_attestation(account, chain),
 				Error::<Test>::AttestationCertificateNotValid
 			);
 		});

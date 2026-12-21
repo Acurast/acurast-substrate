@@ -133,28 +133,6 @@ impl<T: frame_system::Config> pallet_acurast::WeightInfo for WeightInfo<T> {
 			.saturating_add(T::DbWeight::get().reads(2))
 			.saturating_add(T::DbWeight::get().writes(1))
 	}
-	/// Storage: `AcurastProcessorManager::ProcessorToManagerIdIndex` (r:2 w:0)
-	/// Proof: `AcurastProcessorManager::ProcessorToManagerIdIndex` (`max_values`: None, `max_size`: Some(32), added: 2507, mode: `MaxEncodedLen`)
-	/// Storage: `Timestamp::Now` (r:1 w:0)
-	/// Proof: `Timestamp::Now` (`max_values`: Some(1), `max_size`: Some(8), added: 503, mode: `MaxEncodedLen`)
-	/// Storage: `Acurast::DeniedOsVersion` (r:1 w:0)
-	/// Proof: `Acurast::DeniedOsVersion` (`max_values`: None, `max_size`: Some(48), added: 2523, mode: `MaxEncodedLen`)
-	/// Storage: `Acurast::StoredRevokedCertificate` (r:5 w:0)
-	/// Proof: `Acurast::StoredRevokedCertificate` (`max_values`: None, `max_size`: Some(37), added: 2512, mode: `MaxEncodedLen`)
-	/// Storage: `Acurast::RkpCertificateProcessor` (r:2 w:2)
-	/// Proof: `Acurast::RkpCertificateProcessor` (`max_values`: None, `max_size`: Some(199), added: 2674, mode: `MaxEncodedLen`)
-	/// Storage: `Acurast::StoredAttestation` (r:2 w:2)
-	/// Proof: `Acurast::StoredAttestation` (`max_values`: None, `max_size`: Some(11925), added: 14400, mode: `MaxEncodedLen`)
-	fn submit_attestation() -> Weight {
-		// Proof Size summary in bytes:
-		//  Measured:  `1933`
-		//  Estimated: `29790`
-		// Minimum execution time: 21_909_440_000 picoseconds.
-		Weight::from_parts(34_109_304_000, 0)
-			.saturating_add(Weight::from_parts(0, 29790))
-			.saturating_add(T::DbWeight::get().reads(13))
-			.saturating_add(T::DbWeight::get().writes(4))
-	}
 	/// Storage: `Acurast::Revokers` (r:1 w:0)
 	/// Proof: `Acurast::Revokers` (`max_values`: None, `max_size`: Some(48), added: 2523, mode: `MaxEncodedLen`)
 	/// Storage: `Acurast::StoredRevokedCertificate` (r:0 w:10)

@@ -131,6 +131,8 @@ where
 	};
 
 	let bound: T::AccountId = account("bound", 0, SEED);
+	// the displaced processor's data is cleaned up as in `validate_processor`
+	T::BenchmarkHelper::setup_invalid_processor(&bound);
 	<StoredAttestation<T>>::insert(&bound, attestation.clone());
 	<RkpCertificateProcessor<T>>::insert(&cert_id, &bound);
 
@@ -292,17 +294,6 @@ mod benchmarks {
 		assert_last_event::<T>(
 			Event::AllowedSourcesUpdatedV2((MultiOrigin::Acurast(caller), 1)).into(),
 		);
-	}
-
-	#[benchmark]
-	fn submit_attestation() {
-		let (processor_account, attestation_chain) = setup_rkp_takeover::<T>();
-
-		#[extrinsic_call]
-		_(RawOrigin::Signed(processor_account.clone()), attestation_chain);
-
-		assert!(<StoredAttestation<T>>::get(account::<T::AccountId>("bound", 0, SEED)).is_none());
-		assert_last_event::<T>(Event::AttestationStoredV2(processor_account).into());
 	}
 
 	#[benchmark]

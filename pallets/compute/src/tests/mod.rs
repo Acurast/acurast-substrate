@@ -2464,12 +2464,21 @@ fn test_pool_max_metric() {
 		assert_ok!(Compute::set_pool_max_metric(RuntimeOrigin::root(), 1, Some(max)));
 		assert_eq!(MetricPoolMaxMetrics::<Test>::get().into_inner(), vec![(1, max)]);
 
+		assert_err!(
+			Compute::ensure_within_maximum(&[(1u8, 1000u128, 1u128), (1u8, 1001u128, 1u128)]),
+			Error::<Test, ()>::MetricAboveMaximum
+		);
+		assert_ok!(Compute::ensure_within_maximum(&[
+			(1u8, 1000u128, 1u128),
+			(2u8, 5000u128, 1u128)
+		]));
+		assert_ok!(Compute::ensure_within_maximum(&[]));
+
 		roll_to_block(10);
 		let processor = alice_account_id();
 		let manager =
 			<Test as Config>::ManagerProviderForEligibleProcessor::lookup(&processor).unwrap();
-		Compute::commit(&processor, &manager, &[(1u8, 1001u128, 1u128)]);
-		assert_eq!(Compute::metrics(&processor, 1), None);
+		Compute::commit(&processor, &manager, &[(1u8, 1000u128, 1u128)]);
 
 		// warmup ends in epoch 3, the metric at the maximum counts
 		roll_to_block(302 + 39);

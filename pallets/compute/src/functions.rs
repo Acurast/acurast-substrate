@@ -455,20 +455,13 @@ where
 		let mut prev_metrics: Vec<(PoolId, Metric)> = vec![];
 		let mut prev_metrics_sum: Vec<(PoolId, (Metric, Metric))> = vec![];
 		let mut prev_pool_totals: Vec<(PoolId, (Metric, Perquintill))> = vec![];
-		let maxima = <MetricPoolMaxMetrics<T, I>>::get();
 		for (pool_id, numerator, denominator) in metrics {
 			if !pool_ids.contains(pool_id) {
 				continue;
 			}
-			let Some(metric) = FixedU128::checked_from_rational(
-				*numerator,
-				if denominator.is_zero() { One::one() } else { *denominator },
-			) else {
+			let Some(metric) = Self::metric_from_input(*numerator, *denominator) else {
 				continue;
 			};
-			if Self::exceeds_pool_max_metric(&maxima, *pool_id, metric) {
-				continue;
-			}
 			let maybe_current_metric = Metrics::<T, I>::get(processor, pool_id);
 			let first_in_epoch = maybe_current_metric
 				.as_ref()
@@ -505,14 +498,6 @@ where
 				None
 			},
 		}
-	}
-
-	fn exceeds_pool_max_metric(
-		maxima: &[(PoolId, Metric)],
-		pool_id: PoolId,
-		metric: Metric,
-	) -> bool {
-		maxima.iter().any(|(id, max)| *id == pool_id && metric > *max)
 	}
 
 	fn reuse_metrics(
@@ -625,7 +610,21 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 }
 
 impl<T: Config<I>, I: 'static> Pallet<T, I> {
-	/// Removes the processor's state and up to `MaxPools` metrics.
+	pub(crate) fn metric_from_input(numerator: u128, denominator: u128) -> Option<Metric> {
+		FixedU128::checked_from_rational(
+			numerator,
+			if denominator.is_zero() { One::one() } else { denominator },
+		)
+	}
+
+	pub(crate) fn exceeds_pool_max_metric(
+		maxima: &[(PoolId, Metric)],
+		pool_id: PoolId,
+		metric: Metric,
+	) -> bool {
+		maxima.iter().any(|(id, max)| *id == pool_id && metric > *max)
+	}
+
 	fn clear_processor(processor: &T::AccountId) -> bool {
 		let removed = <Processors<T, I>>::take(processor).is_some();
 		let metrics =

@@ -503,6 +503,8 @@ pub mod pallet {
 		/// Restaking a delegation into the own commitment requires the commitment's cooldown period to
 		/// cover at least what remains of the delegation's cooldown, so the stake is not unlocked earlier.
 		CooldownPeriodBelowRemainingDelegationCooldown,
+		/// A heartbeat metric exceeds the maximum of its pool.
+		MetricAboveMaximum,
 	}
 
 	#[pallet::hooks]

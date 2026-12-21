@@ -46,6 +46,9 @@ pub trait ComputeHooks<AccountId, ManagerId, Balance> {
 	) -> (Balance, bool, bool)
 	where
 		Balance: IsType<u128>;
+
+	/// Fails if a metric exceeds the maximum of its pool.
+	fn ensure_within_maximum(metrics: &[MetricInput]) -> DispatchResult;
 }
 
 impl<AccountId, ManagerId, Balance> ComputeHooks<AccountId, ManagerId, Balance> for () {
@@ -58,6 +61,10 @@ impl<AccountId, ManagerId, Balance> ComputeHooks<AccountId, ManagerId, Balance> 
 		Balance: IsType<u128>,
 	{
 		(0u128.into(), false, false)
+	}
+
+	fn ensure_within_maximum(_metrics: &[MetricInput]) -> DispatchResult {
+		Ok(())
 	}
 }
 
